@@ -221,3 +221,39 @@ func TestConcurrentProcessRefresh(t *testing.T) {
 		t.Fatalf("logins=%d refreshes=%d", fa.logins, fa.refreshes)
 	}
 }
+
+func TestConcurrentErrAuthSingleLogin(t *testing.T) {
+	fa, _, _, m := setup(t)
+	if err := m.Do(context.Background(), noop); err != nil {
+		t.Fatal(err)
+	}
+	var failed sync.WaitGroup
+	failed.Add(2)
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			first := true
+			errs[i] = m.Do(context.Background(), func(api.Tokens) error {
+				if first {
+					first = false
+					failed.Done()
+					failed.Wait() // beide scheitern, bevor einer wiederholt
+					return api.ErrAuth
+				}
+				return nil
+			})
+		}(i)
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("Do %d: %v", i, err)
+		}
+	}
+	if fa.logins != 2 {
+		t.Fatalf("logins = %d, erwartet 2 (1 erster + 1 zusätzlicher)", fa.logins)
+	}
+}
