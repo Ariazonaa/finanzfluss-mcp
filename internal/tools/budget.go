@@ -118,7 +118,10 @@ func matchTransfers(txs []api.Transaction) map[int]bool {
 	}
 	var outs, ins []item
 	for i, x := range txs {
-		t, err := time.Parse(dateLayout, x.BookingDate)
+		if len(x.BookingDate) < len(dateLayout) {
+			continue
+		}
+		t, err := time.Parse(dateLayout, x.BookingDate[:len(dateLayout)])
 		if err != nil || x.Amount == 0 {
 			continue
 		}
@@ -132,6 +135,7 @@ func matchTransfers(txs []api.Transaction) map[int]bool {
 	type cand struct {
 		o, in, days int
 		diff        int64
+		marked      bool // beide Seiten bereits als Umbuchung markiert
 	}
 	var cands []cand
 	for _, o := range outs {
@@ -148,13 +152,15 @@ func matchTransfers(txs []api.Transaction) map[int]bool {
 				diff = -diff
 			}
 			if days <= pairMaxDays && diff <= pairMaxCents {
-				cands = append(cands, cand{o.i, in.i, days, diff})
+				cands = append(cands, cand{o.i, in.i, days, diff, txs[o.i].IsTransfer && txs[in.i].IsTransfer})
 			}
 		}
 	}
 	sort.Slice(cands, func(a, b int) bool {
 		x, y := cands[a], cands[b]
 		switch {
+		case x.marked != y.marked:
+			return x.marked
 		case x.days != y.days:
 			return x.days < y.days
 		case x.diff != y.diff:
@@ -177,8 +183,9 @@ func matchTransfers(txs []api.Transaction) map[int]bool {
 	return paired
 }
 
-// buildCashflow aggregiert Umsätze je Monat; Umsätze außerhalb der Monate werden ignoriert (dienen aber dem Paarabgleich).
-func buildCashflow(ms []string, txs []api.Transaction, cats map[int]api.Category) cashflowOut {
+// buildCashflow aggregiert Umsätze je Monat; nur Umsätze mit Buchungsdatum in [from, to] (leer = unbegrenzt) und
+// innerhalb der Monate zählen, die übrigen dienen nur dem Paarabgleich.
+func buildCashflow(ms []string, txs []api.Transaction, cats map[int]api.Category, from, to string) cashflowOut {
 	res := cashflowOut{Periods: make([]periodOut, len(ms))}
 	idx := make(map[string]int, len(ms))
 	for i, m := range ms {
@@ -187,7 +194,10 @@ func buildCashflow(ms []string, txs []api.Transaction, cats map[int]api.Category
 	}
 	paired := matchTransfers(txs)
 	for _, x := range txs {
-		if len(x.BookingDate) < 7 {
+		if len(x.BookingDate) < 10 {
+			continue
+		}
+		if d := x.BookingDate[:10]; (from != "" && d < from) || (to != "" && d > to) {
 			continue
 		}
 		i, ok := idx[x.BookingDate[:7]]
@@ -257,7 +267,7 @@ func (d *deps) registerBudget(s *mcp.Server) {
 				return err
 			}
 			if len(ids) == 0 {
-				out = buildCashflow(ms, nil, nil)
+				out = buildCashflow(ms, nil, nil, from, to)
 				return nil
 			}
 			txs, err := d.fetchAllTransactions(ctx, t, ids, shiftDate(from, -pairMaxDays), shiftDate(to, pairMaxDays))
@@ -270,7 +280,7 @@ func (d *deps) registerBudget(s *mcp.Server) {
 					return err
 				}
 			}
-			out = buildCashflow(ms, txs, cats)
+			out = buildCashflow(ms, txs, cats, from, to)
 			return nil
 		})
 		return nil, out, err
