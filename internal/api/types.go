@@ -91,14 +91,26 @@ type TxQuery struct {
 
 // Transaction ist ein Kontoumsatz.
 type Transaction struct {
-	ID              int
-	AccountID       int
-	Type            string
-	Amount          float64
-	BookingDate     string
-	ValueDate       string
-	Purpose         string
-	CounterpartName string
+	ID               int
+	AccountID        int
+	Type             string
+	Amount           float64
+	BookingDate      string
+	ValueDate        string
+	Purpose          string
+	CounterpartName  string
+	CategoryID       int
+	Category         string
+	CategoryParentID int
+	IsTransfer       bool // Umbuchung zwischen eigenen Konten
+	IsRegular        bool // wiederkehrende Zahlung
+}
+
+// Category ist eine Umsatzkategorie; ParentID 0 = Oberkategorie.
+type Category struct {
+	ID       int
+	Name     string
+	ParentID int
 }
 
 // TransactionsPage ist eine Seite Umsätze.

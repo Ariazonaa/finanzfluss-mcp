@@ -92,7 +92,7 @@ Danach Claude Desktop neu starten. Du kannst dann z. B. fragen: „Wie viel habe
 | `get_holdings` | aktuelle Depotpositionen mit Stückzahl, Kurs, Marktwert, Kaufwert, Gewinn/Verlust und Dividenden | `account_ids` |
 | `get_gainers_losers` | Positionen mit der größten Tagesveränderung (Gewinner oder Verlierer) | `mode` (`gainers`/`losers`), `account_ids` |
 | `get_performance` | Wertentwicklung der Depots im Zeitraum (u. a. TWROR, Zeitreihe) | `from`, `to`, `account_ids`, `include_cash`, `include_dividends`, `max_points` |
-| `list_transactions` | Kontoumsätze (neueste zuerst), seitenweise | `account_ids`, `from`, `to`, `page`, `per_page` |
+| `list_transactions` | Kontoumsätze (neueste zuerst) mit Kategorie, Oberkategorie und Kennzeichen für Umbuchungen zwischen eigenen Konten, seitenweise | `account_ids`, `from`, `to`, `page`, `per_page` |
 | `list_bookings` | Depotbuchungen (Käufe, Verkäufe, Dividenden usw.), seitenweise | `depot_ids`, `from`, `to`, `page`, `per_page` |
 | `get_cashflow` | Einnahmen, Ausgaben und Sparbetrag je Monat (Standard: letzte 12 Monate) | `from`, `to`, `account_ids` |
 | `get_budget` | Budget-Monatsübersicht mit Budgetsumme, Ausgaben und Kategorien | `month` (`JJJJ-MM`) |

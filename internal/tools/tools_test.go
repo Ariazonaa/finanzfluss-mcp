@@ -173,6 +173,7 @@ func defaultHandlers(t *testing.T) map[string]http.HandlerFunc {
 		"v1/cashFlowAnalytics/summary":     serve(fixture(t, "cashflow.json")),
 		"v5/budgetBuckets/monthlyOverview": serve(fixture(t, "budget.json")),
 		"v1/investments":                   serve(fixture(t, "investments.json")),
+		"v4/categories":                    serve(fixture(t, "categories.json")),
 	}
 }
 
@@ -437,5 +438,22 @@ func TestNoDepotGivesEmptyBookings(t *testing.T) {
 	}
 	if _, called := e.last("v2/bookings"); called {
 		t.Fatal("v2/bookings darf nicht aufgerufen werden")
+	}
+}
+
+func TestTransactionsCategories(t *testing.T) {
+	e := newEnv(t, &fakeAuth{}, defaultHandlers(t))
+	_, out := e.call(t, "list_transactions", nil)
+	txs := out["transactions"].([]any)
+	first, second := txs[0].(map[string]any), txs[1].(map[string]any)
+	if first["category"] != "Lebensmittel und Getränke" || first["category_group"] != "Lebenshaltung" ||
+		first["is_transfer"] != false || first["is_regular"] != true {
+		t.Errorf("erster Umsatz = %v", first)
+	}
+	if second["category"] != "" || second["category_group"] != "" || second["is_transfer"] != true {
+		t.Errorf("zweiter Umsatz = %v", second)
+	}
+	if e.lastQuery("v4/categories") == nil {
+		t.Error("Kategorien nicht abgefragt")
 	}
 }

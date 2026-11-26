@@ -16,14 +16,18 @@ type transactionsIn struct {
 }
 
 type transactionOut struct {
-	ID          int     `json:"id"`
-	AccountID   int     `json:"account_id"`
-	Date        string  `json:"date"`
-	ValueDate   string  `json:"value_date"`
-	Amount      float64 `json:"amount"`
-	Type        string  `json:"type"`
-	Purpose     string  `json:"purpose"`
-	Counterpart string  `json:"counterpart"`
+	ID            int     `json:"id"`
+	AccountID     int     `json:"account_id"`
+	Date          string  `json:"date"`
+	ValueDate     string  `json:"value_date"`
+	Amount        float64 `json:"amount"`
+	Type          string  `json:"type"`
+	Purpose       string  `json:"purpose"`
+	Counterpart   string  `json:"counterpart"`
+	Category      string  `json:"category"`
+	CategoryGroup string  `json:"category_group"`
+	IsTransfer    bool    `json:"is_transfer"`
+	IsRegular     bool    `json:"is_regular"`
 }
 
 type transactionsOut struct {
@@ -66,7 +70,8 @@ type bookingsOut struct {
 func (d *deps) registerActivity(s *mcp.Server) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name: "list_transactions",
-		Description: "Listet Kontoumsätze (neueste zuerst) mit Datum, Betrag, Verwendungszweck und Gegenpartei, seitenweise, " +
+		Description: "Listet Kontoumsätze (neueste zuerst) mit Datum, Betrag, Verwendungszweck, Gegenpartei, Kategorie samt " +
+			"Oberkategorie sowie Kennzeichen für Umbuchungen zwischen eigenen Konten und wiederkehrende Zahlungen, seitenweise, " +
 			"optional nach Konto und Zeitraum gefiltert; dazu Gesamtzahl und Summe aller Treffer. Liest nur, ändert nichts.",
 		Annotations: readOnly(),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in transactionsIn) (*mcp.CallToolResult, transactionsOut, error) {
@@ -92,11 +97,24 @@ func (d *deps) registerActivity(s *mcp.Server) {
 			if err != nil {
 				return err
 			}
+			var cats map[int]api.Category
+			if hasParentCategory(p.Items) {
+				if cats, err = d.c.Categories(ctx, t); err != nil {
+					return err
+				}
+			}
 			out = transactionsOut{Transactions: make([]transactionOut, 0, len(p.Items)), Page: p.Page,
 				PageCount: p.PageCount, Total: p.TotalCount, TotalSum: p.TotalSum}
 			for _, x := range p.Items {
-				out.Transactions = append(out.Transactions, transactionOut{ID: x.ID, AccountID: x.AccountID, Date: x.BookingDate,
-					ValueDate: x.ValueDate, Amount: x.Amount, Type: x.Type, Purpose: x.Purpose, Counterpart: x.CounterpartName})
+				o := transactionOut{ID: x.ID, AccountID: x.AccountID, Date: x.BookingDate, ValueDate: x.ValueDate,
+					Amount: x.Amount, Type: x.Type, Purpose: x.Purpose, Counterpart: x.CounterpartName,
+					Category: x.Category, IsTransfer: x.IsTransfer, IsRegular: x.IsRegular}
+				if x.CategoryParentID != 0 {
+					o.CategoryGroup = cats[x.CategoryParentID].Name
+				} else {
+					o.CategoryGroup = x.Category
+				}
+				out.Transactions = append(out.Transactions, o)
 			}
 			return nil
 		})
@@ -141,4 +159,14 @@ func (d *deps) registerActivity(s *mcp.Server) {
 		})
 		return nil, out, err
 	})
+}
+
+// hasParentCategory meldet, ob ein Umsatz eine Unterkategorie trägt, deren Oberkategorie nachzuschlagen ist.
+func hasParentCategory(items []api.Transaction) bool {
+	for _, x := range items {
+		if x.CategoryParentID != 0 {
+			return true
+		}
+	}
+	return false
 }

@@ -192,16 +192,17 @@ func TestTransactions(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(t, s, "GET", "/v7/transactions", enc("accountId[]", "1002", "page", "1", "perPage", "25",
-		"minDate", "2026-01-01", "maxDate", "2026-01-31", "order[]", "bankBookingDate DESC"))
+		"minDate", "2026-01-01", "maxDate", "2026-01-31", "order[]", "bankBookingDate DESC", "include[]", "categories"))
 	if got.Page != 1 || got.PageCount != 1 || got.TotalCount != 2 || got.TotalSum != 87.66 || len(got.Items) != 2 {
 		t.Fatalf("Seite = %+v", got)
 	}
 	want := Transaction{ID: 1201, AccountID: 1002, Type: "debit", Amount: -12.34, BookingDate: "2026-01-03",
-		ValueDate: "2026-01-02", Purpose: "Beispiel Verwendungszweck", CounterpartName: "Beispiel GmbH"}
+		ValueDate: "2026-01-02", Purpose: "Beispiel Verwendungszweck", CounterpartName: "Beispiel GmbH",
+		CategoryID: 501, Category: "Lebensmittel und Getränke", CategoryParentID: 500, IsRegular: true}
 	if got.Items[0] != want {
 		t.Errorf("Transaktion = %+v", got.Items[0])
 	}
-	if got.Items[1].Purpose != "" || got.Items[1].CounterpartName != "" {
+	if got.Items[1].Purpose != "" || got.Items[1].CounterpartName != "" || got.Items[1].CategoryID != 0 || !got.Items[1].IsTransfer {
 		t.Errorf("Transaktion 1 = %+v", got.Items[1])
 	}
 }
@@ -211,7 +212,7 @@ func TestTransactionsNoDates(t *testing.T) {
 	if _, err := c.Transactions(ctx, tok, TxQuery{Page: 3, PerPage: 10}); err != nil {
 		t.Fatal(err)
 	}
-	check(t, s, "GET", "/v7/transactions", enc("page", "3", "perPage", "10", "order[]", "bankBookingDate DESC"))
+	check(t, s, "GET", "/v7/transactions", enc("page", "3", "perPage", "10", "order[]", "bankBookingDate DESC", "include[]", "categories"))
 }
 
 func TestBookings(t *testing.T) {
@@ -284,5 +285,23 @@ func TestNullsAndUnknownFields(t *testing.T) {
 	}
 	if _, err := c2.Budget(ctx, tok, "2026-01-01"); err != nil {
 		t.Errorf("Budget: %v", err)
+	}
+}
+
+func TestCategories(t *testing.T) {
+	c, s := serve(t, "categories.json")
+	got, err := c.Categories(ctx, tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(t, s, "GET", "/v4/categories", "")
+	if len(got) != 3 {
+		t.Fatalf("%d Kategorien", len(got))
+	}
+	if got[500] != (Category{ID: 500, Name: "Lebenshaltung"}) {
+		t.Errorf("500 = %+v", got[500])
+	}
+	if got[501] != (Category{ID: 501, Name: "Lebensmittel und Getränke", ParentID: 500}) {
+		t.Errorf("501 = %+v", got[501])
 	}
 }

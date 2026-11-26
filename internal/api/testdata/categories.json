@@ -1,0 +1,5 @@
+{"categories":[
+{"id":500,"name":"Lebenshaltung","parentId":null,"active":true,"color":"#000000","icon":"x","userId":null,"createdAt":"2026-01-01"},
+{"id":501,"name":"Lebensmittel und Getränke","parentId":500,"active":true},
+{"id":502,"name":"Ohne Eltern","parentId":999}
+]}

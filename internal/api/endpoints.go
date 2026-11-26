@@ -239,6 +239,7 @@ func (c *Client) Transactions(ctx context.Context, t Tokens, tq TxQuery) (Transa
 	pageParams(q, tq.Page, tq.PerPage)
 	dateParams(q, tq.From, tq.To)
 	ArrayParam(q, "order", "bankBookingDate DESC")
+	ArrayParam(q, "include", "categories")
 	var raw struct {
 		Transactions []struct {
 			ID              int     `json:"id"`
@@ -249,6 +250,13 @@ func (c *Client) Transactions(ctx context.Context, t Tokens, tq TxQuery) (Transa
 			ValueDate       string  `json:"valueDate"`
 			Purpose         string  `json:"purpose"`
 			CounterpartName string  `json:"counterpartName"`
+			IsTransfer      bool    `json:"isInterAccountTransfer"`
+			IsRegular       bool    `json:"isRegular"`
+			Category        *struct {
+				ID       int    `json:"id"`
+				Name     string `json:"name"`
+				ParentID int    `json:"parentId"`
+			} `json:"category"`
 		} `json:"transactions"`
 		Paging struct {
 			Page       int `json:"page"`
@@ -265,8 +273,32 @@ func (c *Client) Transactions(ctx context.Context, t Tokens, tq TxQuery) (Transa
 	out := TransactionsPage{Items: make([]Transaction, 0, len(raw.Transactions)), Page: raw.Paging.Page,
 		PageCount: raw.Paging.PageCount, TotalCount: raw.Paging.TotalCount, TotalSum: raw.Meta.TotalSum}
 	for _, x := range raw.Transactions {
-		out.Items = append(out.Items, Transaction{ID: x.ID, AccountID: x.AccountID, Type: x.Type, Amount: x.Amount,
-			BookingDate: x.BookingDate, ValueDate: x.ValueDate, Purpose: x.Purpose, CounterpartName: x.CounterpartName})
+		tx := Transaction{ID: x.ID, AccountID: x.AccountID, Type: x.Type, Amount: x.Amount,
+			BookingDate: x.BookingDate, ValueDate: x.ValueDate, Purpose: x.Purpose, CounterpartName: x.CounterpartName,
+			IsTransfer: x.IsTransfer, IsRegular: x.IsRegular}
+		if x.Category != nil {
+			tx.CategoryID, tx.Category, tx.CategoryParentID = x.Category.ID, x.Category.Name, x.Category.ParentID
+		}
+		out.Items = append(out.Items, tx)
+	}
+	return out, nil
+}
+
+// Categories liefert alle Umsatzkategorien, nach ID.
+func (c *Client) Categories(ctx context.Context, t Tokens) (map[int]Category, error) {
+	var raw struct {
+		Categories []struct {
+			ID       int    `json:"id"`
+			Name     string `json:"name"`
+			ParentID int    `json:"parentId"`
+		} `json:"categories"`
+	}
+	if err := c.getJSON(ctx, t, "v4/categories", nil, &raw); err != nil {
+		return nil, err
+	}
+	out := make(map[int]Category, len(raw.Categories))
+	for _, x := range raw.Categories {
+		out[x.ID] = Category{ID: x.ID, Name: x.Name, ParentID: x.ParentID}
 	}
 	return out, nil
 }
