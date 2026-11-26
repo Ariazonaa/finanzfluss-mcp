@@ -380,7 +380,7 @@ func TestOtherToolsSmoke(t *testing.T) {
 		t.Fatal("periods null")
 	}
 	q := e.lastQuery("v7/transactions")
-	if q.Get("minDate") != "2025-12-01" || q.Get("maxDate") != "2026-11-30" {
+	if q.Get("minDate") != "2025-11-28" || q.Get("maxDate") != "2026-12-03" {
 		t.Fatalf("q = %v", q)
 	}
 	_, out = e.call(t, "get_budget", nil)
@@ -544,7 +544,7 @@ func TestCashflowFromTransactions(t *testing.T) {
 		}
 	}
 	q := e.lastQuery("v7/transactions")
-	if q.Get("minDate") != "2026-01-01" || q.Get("maxDate") != "2026-03-31" || q.Get("perPage") != "100" {
+	if q.Get("minDate") != "2025-12-29" || q.Get("maxDate") != "2026-04-03" || q.Get("perPage") != "100" {
 		t.Errorf("q = %v", q)
 	}
 }

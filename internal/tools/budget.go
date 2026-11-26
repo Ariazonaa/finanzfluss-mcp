@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
+	"sort"
 	"time"
 
 	"github.com/Ariazonaa/finanzfluss-mcp/internal/api"
@@ -37,6 +39,9 @@ type cashflowOut struct {
 const (
 	investGroup  = "Sparen & Anlegen"
 	maxCashPages = 50
+
+	pairMaxDays  = 3 // größter Buchungsabstand eines Umbuchungspaars
+	pairMaxCents = 1 // größte Betragsabweichung eines Umbuchungspaars in Cent
 )
 
 var errTooManyTx = errors.New("Zeitraum enthält mehr als 5000 Umsätze, bitte verkleinern")
@@ -67,6 +72,15 @@ func monthsBetween(from, to string) []string {
 	return out
 }
 
+// shiftDate verschiebt ein JJJJ-MM-TT-Datum um n Tage; ungültige Eingaben bleiben unverändert.
+func shiftDate(s string, n int) string {
+	t, err := time.Parse(dateLayout, s)
+	if err != nil {
+		return s
+	}
+	return t.AddDate(0, 0, n).Format(dateLayout)
+}
+
 // fetchAllTransactions holt alle Umsätze des Zeitraums seitenweise (höchstens maxCashPages Seiten).
 func (d *deps) fetchAllTransactions(ctx context.Context, t api.Tokens, ids []int, from, to string) ([]api.Transaction, error) {
 	var all []api.Transaction
@@ -93,7 +107,77 @@ func (d *deps) fetchAllTransactions(ctx context.Context, t api.Tokens, ids []int
 	}
 }
 
-// buildCashflow aggregiert Umsätze je Monat; Umsätze außerhalb der Monate werden ignoriert.
+// matchTransfers erkennt unmarkierte Umbuchungen: ein Ausgang und ein Eingang auf verschiedenen Konten mit
+// (fast) gleichem Betrag und höchstens pairMaxDays Tagen Buchungsabstand. Zuordnung 1:1, greedy nach kleinstem
+// Datumsabstand, dann kleinster Betragsabweichung, dann kleineren IDs. Liefert die IDs aller gepaarten Umsätze.
+func matchTransfers(txs []api.Transaction) map[int]bool {
+	type item struct {
+		i     int
+		day   int
+		cents int64
+	}
+	var outs, ins []item
+	for i, x := range txs {
+		t, err := time.Parse(dateLayout, x.BookingDate)
+		if err != nil || x.Amount == 0 {
+			continue
+		}
+		it := item{i: i, day: int(t.Unix() / 86400), cents: int64(math.Round(math.Abs(x.Amount) * 100))}
+		if x.Amount < 0 {
+			outs = append(outs, it)
+		} else {
+			ins = append(ins, it)
+		}
+	}
+	type cand struct {
+		o, in, days int
+		diff        int64
+	}
+	var cands []cand
+	for _, o := range outs {
+		for _, in := range ins {
+			if txs[o.i].AccountID == txs[in.i].AccountID {
+				continue
+			}
+			days := o.day - in.day
+			if days < 0 {
+				days = -days
+			}
+			diff := o.cents - in.cents
+			if diff < 0 {
+				diff = -diff
+			}
+			if days <= pairMaxDays && diff <= pairMaxCents {
+				cands = append(cands, cand{o.i, in.i, days, diff})
+			}
+		}
+	}
+	sort.Slice(cands, func(a, b int) bool {
+		x, y := cands[a], cands[b]
+		switch {
+		case x.days != y.days:
+			return x.days < y.days
+		case x.diff != y.diff:
+			return x.diff < y.diff
+		case txs[x.o].ID != txs[y.o].ID:
+			return txs[x.o].ID < txs[y.o].ID
+		}
+		return txs[x.in].ID < txs[y.in].ID
+	})
+	used := map[int]bool{} // Index in txs
+	paired := map[int]bool{}
+	for _, c := range cands {
+		if used[c.o] || used[c.in] {
+			continue
+		}
+		used[c.o], used[c.in] = true, true
+		paired[txs[c.o].ID] = true
+		paired[txs[c.in].ID] = true
+	}
+	return paired
+}
+
+// buildCashflow aggregiert Umsätze je Monat; Umsätze außerhalb der Monate werden ignoriert (dienen aber dem Paarabgleich).
 func buildCashflow(ms []string, txs []api.Transaction, cats map[int]api.Category) cashflowOut {
 	res := cashflowOut{Periods: make([]periodOut, len(ms))}
 	idx := make(map[string]int, len(ms))
@@ -101,6 +185,7 @@ func buildCashflow(ms []string, txs []api.Transaction, cats map[int]api.Category
 		res.Periods[i].Month = m
 		idx[m] = i
 	}
+	paired := matchTransfers(txs)
 	for _, x := range txs {
 		if len(x.BookingDate) < 7 {
 			continue
@@ -111,7 +196,7 @@ func buildCashflow(ms []string, txs []api.Transaction, cats map[int]api.Category
 		}
 		p := &res.Periods[i]
 		switch {
-		case x.IsTransfer:
+		case x.IsTransfer || paired[x.ID]:
 			if x.Amount < 0 {
 				p.TransfersExcluded -= x.Amount
 			}
@@ -144,7 +229,10 @@ func (d *deps) registerBudget(s *mcp.Server) {
 		Name: "get_cashflow",
 		Description: "Liefert Einnahmen, Ausgaben, Angelegtes und Sparbetrag je Monat für den Zeitraum (Standard: die letzten 12 Monate) " +
 			"samt Summen. Die Werte werden aus den Kontoumsätzen gerechnet; Umbuchungen zwischen eigenen Konten fallen heraus " +
-			"(ausgewiesen als transfers_excluded), und „Sparen & Anlegen“ steht getrennt als invested. Liest nur, ändert nichts.",
+			"(ausgewiesen als transfers_excluded), und „Sparen & Anlegen“ steht getrennt als invested. Umbuchungen werden zusätzlich " +
+			"per Paarabgleich erkannt (gleicher Betrag auf zwei eigenen Konten innerhalb von 3 Tagen); zwei fremde Buchungen mit " +
+			"zufällig gleichem Betrag können dabei fälschlich herausfallen. Bei Filter auf einzelne Konten zählen Umbuchungen " +
+			"nach außen als echte Zu-/Abflüsse. Liest nur, ändert nichts.",
 		Annotations: readOnly(),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in cashflowIn) (*mcp.CallToolResult, cashflowOut, error) {
 		out := cashflowOut{Periods: []periodOut{}}
@@ -172,7 +260,7 @@ func (d *deps) registerBudget(s *mcp.Server) {
 				out = buildCashflow(ms, nil, nil)
 				return nil
 			}
-			txs, err := d.fetchAllTransactions(ctx, t, ids, from, to)
+			txs, err := d.fetchAllTransactions(ctx, t, ids, shiftDate(from, -pairMaxDays), shiftDate(to, pairMaxDays))
 			if err != nil {
 				return err
 			}
