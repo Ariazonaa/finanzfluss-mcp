@@ -1,0 +1,4 @@
+{"bookings":[
+{"id":1301,"depotId":1001,"type":"buy","valueDate":"2026-01-02","bankBookingDate":"2026-01-03","dataConsistencyStatus":"ok","investment":{"id":1101,"isin":"XX0000000001","type":"22_etf","name":"MSCI World ETF","numberOfLots":10.5,"currency":"EUR","tickerSymbol":null,"wkn":null,"subCategoryId":null},"numberOfLots":2.5,"securityPrice":90.1,"entryQuote":90,"exchangeRate":1,"commission":1.5,"amount":-226.75,"taxAmount":0,"comment":null,"externalId":"e","finApiId":null,"realizedGain":null,"futureField":1},
+{"id":1302,"depotId":1001,"type":"sell","valueDate":"2026-01-04","bankBookingDate":"2026-01-04","investment":null,"numberOfLots":1,"securityPrice":10,"commission":0,"amount":10,"taxAmount":0}
+],"paging":{"page":1,"perPage":50,"pageCount":1,"totalCount":2}}

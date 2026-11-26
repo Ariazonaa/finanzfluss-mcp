@@ -1,0 +1,4 @@
+{"transactions":[
+{"id":1201,"parentTransactionId":null,"isSplitChild":false,"externalId":"e","accountId":1002,"bookingId":null,"type":"debit","amount":-12.34,"taxAmount":0,"comment":null,"valueDate":"2026-01-02","bookingDate":"2026-01-03","purpose":"Beispiel Verwendungszweck","counterpartName":"Beispiel GmbH","userDefinedName":null,"counterpartIban":null,"isRegular":false,"futureField":1},
+{"id":1202,"accountId":1002,"type":"credit","amount":100,"comment":null,"valueDate":"2026-01-01","bookingDate":"2026-01-01","purpose":null,"counterpartName":null}
+],"paging":{"page":1,"perPage":50,"pageCount":1,"totalItemCount":2},"meta":{"totalSum":87.66,"startOfTransactionHistory":"2025-01-01"}}

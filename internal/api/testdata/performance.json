@@ -1,0 +1,7 @@
+{"portfolioPerformanceResults":[{"twrorResults":[
+{"date":"2026-01-01","twror":0,"currentMarketValue":1000,"purchaseValue":1000,"valuationGainAbs":0,"valuationGainInPercent":0,"cashBalance":10,"cashFlowSum":0},
+{"date":"2026-01-02","twror":1.5,"currentMarketValue":1015,"purchaseValue":1000,"valuationGainAbs":15,"valuationGainInPercent":1.5,"cashBalance":10,"cashFlowSum":0},
+{"date":"2026-01-03","twror":2.5,"currentMarketValue":1025,"purchaseValue":1000,"valuationGainAbs":25,"valuationGainInPercent":2.5,"cashBalance":12,"cashFlowSum":0}],
+"irrTotal":4.2,"irrIntervals":[{"from":"2026-01-01","irr":4.2}],
+"aggregatedGainLossStatistics":{"grossDividendGain":6,"netDividendGain":5,"grossInterestGain":3,"netInterestGain":2.5,"grossTradingGain":21,"netTradingGain":20,"grossOtherGain":0,"netOtherGain":0,"taxRefund":0}},
+{"twrorResults":[],"irrTotal":0,"irrIntervals":[]}],"futureField":1}

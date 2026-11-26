@@ -1,0 +1,4 @@
+{"investments":[
+{"id":1101,"standardisedName":"x","name":"MSCI World ETF","type":"22_etf","isin":"XX0000000001","tickerSymbol":null,"quoteProvider":"x","subCategoryId":null,"quote":{"lastEUR":100.5,"changeAbsEUR":1.5,"changePercentAbs":1.52},"futureField":1},
+{"id":1102,"name":"Beispiel Aktie","type":"11_stock","isin":null,"quote":null}
+]}
