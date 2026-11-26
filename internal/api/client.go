@@ -25,11 +25,19 @@ type Client struct {
 }
 
 // New erzeugt einen Client; baseURL darf mit oder ohne Schrägstrich enden.
+// Weiterleitungen werden nie verfolgt: Go würde sonst wapi-authorization, den
+// Login-Körper (Passwort) und im Referer die Refresh-URL an das Ziel senden.
+// Eine 3xx-Antwort wird zum HTTPError.
 func New(baseURL, userAgent string) *Client {
 	return &Client{
 		BaseURL:   baseURL,
 		UserAgent: userAgent,
-		HTTP:      &http.Client{Timeout: 30 * time.Second},
+		HTTP: &http.Client{
+			Timeout: 30 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
 	}
 }
 
@@ -82,7 +90,11 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, hdr 
 
 // apiError bildet eine Nicht-2xx-Antwort auf einen Fehler ab:
 // 401 und 400 mit code 40003 (Authorization-Header fehlt) sind ErrAuth.
+// Bei 3xx bleibt der Körper weg (er nennt meist das Weiterleitungsziel).
 func apiError(status int, body []byte) error {
+	if status >= 300 && status < 400 {
+		return &HTTPError{Status: status}
+	}
 	if status == http.StatusUnauthorized {
 		return ErrAuth
 	}

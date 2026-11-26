@@ -130,3 +130,53 @@ func TestUnreadableTokenResponseDoesNotLeakBody(t *testing.T) {
 		t.Errorf("Refresh: err = %v", err)
 	}
 }
+
+func TestLoginNonCredentialErrorsAreHTTPError(t *testing.T) {
+	cases := []struct {
+		status int
+		body   string
+	}{
+		{403, `<html><body>Cloudflare Attention Required</body></html>`},
+		{401, `<html>nope</html>`},
+		{400, `{"code":"x","message":"kein numerischer Code"}`},
+		{422, `{"message":"ohne code"}`},
+		{404, `{"code":40400}`},
+		{408, ``},
+	}
+	for _, tc := range cases {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(tc.status)
+			w.Write([]byte(tc.body))
+		}))
+		_, err := New(srv.URL, "ua").Login(context.Background(), "a@example.org", "pw")
+		srv.Close()
+		var he *HTTPError
+		if !errors.As(err, &he) || he.Status != tc.status || errors.Is(err, ErrBadCredentials) {
+			t.Errorf("Status %d %q: err = %v", tc.status, tc.body, err)
+		}
+	}
+}
+
+func TestAuthErrorsDoNotEchoBody(t *testing.T) {
+	echo := `{"email":"a@example.org","password":"geheim-pw"}`
+	for _, status := range []int{429, 500, 503} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(status)
+			w.Write([]byte(echo))
+		}))
+		c := New(srv.URL, "ua")
+		_, lerr := c.Login(context.Background(), "a@example.org", "geheim-pw")
+		_, rerr := c.Refresh(context.Background(), "x")
+		srv.Close()
+		for name, err := range map[string]error{"Login": lerr, "Refresh": rerr} {
+			var he *HTTPError
+			if !errors.As(err, &he) || he.Status != status {
+				t.Errorf("%s %d: err = %v", name, status, err)
+				continue
+			}
+			if he.Snippet != "" || strings.Contains(err.Error(), "geheim-pw") || strings.Contains(err.Error(), "example.org") {
+				t.Errorf("%s %d: Körper im Fehler: %v", name, status, err)
+			}
+		}
+	}
+}

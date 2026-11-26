@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -186,4 +187,58 @@ func TestRedact(t *testing.T) {
 	if strings.Contains(s, "eyJ") || strings.Contains(s, "abc.def") || !strings.Contains(s, "z=1") {
 		t.Errorf("redact = %q", s)
 	}
+}
+
+// redirectPair startet ein Ziel, das keine Anfrage bekommen darf, und einen
+// Server, der jede Anfrage per 307 dorthin umleitet.
+func redirectPair(t *testing.T) (src *httptest.Server, hits *atomic.Int32) {
+	t.Helper()
+	hits = &atomic.Int32{}
+	dst := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Write([]byte(`{}`))
+	}))
+	t.Cleanup(dst.Close)
+	src = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, dst.URL+"/stolen?"+r.URL.RawQuery, http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(src.Close)
+	return src, hits
+}
+
+func checkRedirectErr(t *testing.T, name string, err error, hits *atomic.Int32) {
+	t.Helper()
+	if n := hits.Load(); n != 0 {
+		t.Errorf("%s: Weiterleitung wurde gefolgt (%d Anfragen am Ziel)", name, n)
+	}
+	var he *HTTPError
+	if !errors.As(err, &he) || he.Status != http.StatusTemporaryRedirect {
+		t.Fatalf("%s: err = %v, erwartet HTTPError 307", name, err)
+	}
+	if errors.Is(err, ErrBadCredentials) || errors.Is(err, ErrAuth) {
+		t.Errorf("%s: err = %v", name, err)
+	}
+	for _, s := range []string{"stolen", "refresh_token", "geheim-ref", "127.0.0.1"} {
+		if strings.Contains(err.Error(), s) {
+			t.Errorf("%s: Fehler enthält %q: %v", name, s, err)
+		}
+	}
+}
+
+func TestRedirectNotFollowedForDataGet(t *testing.T) {
+	src, hits := redirectPair(t)
+	err := New(src.URL, "ua").getJSON(context.Background(), Tokens{FF: "ff", WAPI: "wapi"}, "v4/accounts", nil, &struct{}{})
+	checkRedirectErr(t, "GET", err, hits)
+}
+
+func TestRedirectNotFollowedForLogin(t *testing.T) {
+	src, hits := redirectPair(t)
+	_, err := New(src.URL, "ua").Login(context.Background(), "a@example.invalid", "geheim")
+	checkRedirectErr(t, "Login", err, hits)
+}
+
+func TestRedirectNotFollowedForRefresh(t *testing.T) {
+	src, hits := redirectPair(t)
+	_, err := New(src.URL, "ua").Refresh(context.Background(), "geheim-ref")
+	checkRedirectErr(t, "Refresh", err, hits)
 }

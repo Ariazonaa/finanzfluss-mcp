@@ -46,7 +46,24 @@ func parseTokens(status int, body []byte) (Tokens, error) {
 	return t, nil
 }
 
+// credentialsRejected: nur 400, 401 oder 422 mit JSON-Körper und numerischem
+// code gelten als abgelehnte Zugangsdaten. Alles andere (z. B. eine
+// Cloudflare-Seite mit 403) darf die Sitzung nicht sperren.
+func credentialsRejected(status int, body []byte) bool {
+	switch status {
+	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusUnprocessableEntity:
+	default:
+		return false
+	}
+	var e struct {
+		Code *float64 `json:"code"`
+	}
+	return json.Unmarshal(body, &e) == nil && e.Code != nil
+}
+
 // Login meldet mit E-Mail und Passwort an (POST v3/auth/login).
+// Fehler enthalten nur den Status, nie den Körper: ein Server, der die Anfrage
+// zurückspiegelt, würde sonst E-Mail und Passwort offenlegen.
 func (c *Client) Login(ctx context.Context, email, password string) (Tokens, error) {
 	body := map[string]string{"email": email, "password": password}
 	status, b, err := c.do(ctx, http.MethodPost, "v3/auth/login", nil, nil, body)
@@ -56,10 +73,10 @@ func (c *Client) Login(ctx context.Context, email, password string) (Tokens, err
 	if status == http.StatusOK || status == http.StatusCreated {
 		return parseTokens(status, b)
 	}
-	if status >= 400 && status < 500 && status != http.StatusTooManyRequests {
+	if credentialsRejected(status, b) {
 		return Tokens{}, ErrBadCredentials
 	}
-	return Tokens{}, newHTTPError(status, b)
+	return Tokens{}, &HTTPError{Status: status}
 }
 
 // Refresh erneuert die Tokens (POST v2/auth/refreshAuth?refresh_token=...).
@@ -71,7 +88,10 @@ func (c *Client) Refresh(ctx context.Context, refreshToken string) (Tokens, erro
 		return Tokens{}, err
 	}
 	if status < 200 || status > 299 {
-		return Tokens{}, apiError(status, b)
+		if err := apiError(status, b); errors.Is(err, ErrAuth) {
+			return Tokens{}, err
+		}
+		return Tokens{}, &HTTPError{Status: status} // ohne Körper, wie bei Login
 	}
 	return parseTokens(status, b)
 }
