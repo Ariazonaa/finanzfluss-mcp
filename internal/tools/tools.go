@@ -22,7 +22,6 @@ const (
 var (
 	errBadDate      = errors.New("Datum im Format JJJJ-MM-TT angeben")
 	errBadMonth     = errors.New("Monat im Format JJJJ-MM angeben")
-	errNoAccts      = errors.New("Keine passenden Konten gefunden")
 	errBadMode      = errors.New("mode muss \"gainers\" oder \"losers\" sein")
 	errBadMaxPoints = errors.New("max_points muss zwischen 2 und 366 liegen")
 )
@@ -94,9 +93,6 @@ func (d *deps) selectIDs(ctx context.Context, t api.Tokens, explicit []int, depo
 			continue
 		}
 		ids = append(ids, a.ID)
-	}
-	if len(ids) == 0 {
-		return nil, errNoAccts
 	}
 	return ids, nil
 }

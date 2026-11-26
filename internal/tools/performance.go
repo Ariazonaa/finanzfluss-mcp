@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"math"
+	"time"
 
 	"github.com/Ariazonaa/finanzfluss-mcp/internal/api"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -71,7 +72,8 @@ func (d *deps) registerPerformance(s *mcp.Server) {
 		if err != nil {
 			return nil, out, err
 		}
-		from, err := date(in.From, today.AddDate(-1, 0, 0).Format(dateLayout))
+		toT, _ := time.Parse(dateLayout, to)
+		from, err := date(in.From, toT.AddDate(-1, 0, 0).Format(dateLayout))
 		if err != nil {
 			return nil, out, err
 		}
@@ -90,6 +92,9 @@ func (d *deps) registerPerformance(s *mcp.Server) {
 			ids, err := d.selectIDs(ctx, t, in.AccountIDs, false)
 			if err != nil {
 				return err
+			}
+			if len(ids) == 0 {
+				return nil
 			}
 			r, err := d.c.Performance(ctx, t, api.PerformanceRequest{AccountIDs: ids, From: from, To: to,
 				IncludeCash: in.IncludeCash, IncludeDividends: dividends})

@@ -85,6 +85,9 @@ func (d *deps) registerActivity(s *mcp.Server) {
 			if err != nil {
 				return err
 			}
+			if len(ids) == 0 {
+				return nil
+			}
 			p, err := d.c.Transactions(ctx, t, api.TxQuery{AccountIDs: ids, Page: page, PerPage: perPage, From: from, To: to})
 			if err != nil {
 				return err
@@ -120,6 +123,9 @@ func (d *deps) registerActivity(s *mcp.Server) {
 			ids, err := d.selectIDs(ctx, t, in.DepotIDs, true)
 			if err != nil {
 				return err
+			}
+			if len(ids) == 0 {
+				return nil
 			}
 			p, err := d.c.Bookings(ctx, t, api.BookingQuery{DepotIDs: ids, Page: page, PerPage: perPage, From: from, To: to})
 			if err != nil {

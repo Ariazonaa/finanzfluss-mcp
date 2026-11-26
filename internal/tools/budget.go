@@ -65,6 +65,9 @@ func (d *deps) registerBudget(s *mcp.Server) {
 			if err != nil {
 				return err
 			}
+			if len(ids) == 0 {
+				return nil
+			}
 			ps, err := d.c.Cashflow(ctx, t, ids, from, to)
 			if err != nil {
 				return err

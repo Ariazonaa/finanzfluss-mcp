@@ -66,6 +66,9 @@ func (d *deps) registerHoldings(s *mcp.Server) {
 			if err != nil {
 				return err
 			}
+			if len(ids) == 0 {
+				return nil
+			}
 			out = holdingsOut{Holdings: []holdingOut{}}
 			var total float64
 			for page := 1; page <= maxHoldingPages; page++ {
@@ -107,6 +110,9 @@ func (d *deps) registerHoldings(s *mcp.Server) {
 			ids, err := d.selectIDs(ctx, t, in.AccountIDs, false)
 			if err != nil {
 				return err
+			}
+			if len(ids) == 0 {
+				return nil
 			}
 			ms, err := d.c.Movers(ctx, t, in.Mode, ids)
 			if err != nil {

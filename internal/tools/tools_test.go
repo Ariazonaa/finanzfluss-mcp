@@ -403,3 +403,39 @@ func TestNoSecretsInToolError(t *testing.T) {
 		t.Fatalf("Text: %q", txt)
 	}
 }
+
+func TestPerformanceDefaultFromRelativeToTo(t *testing.T) {
+	e := newEnv(t, &fakeAuth{}, defaultHandlers(t))
+	e.call(t, "get_performance", map[string]any{"to": "2024-06-30"})
+	r, ok := e.last("v1/performance")
+	if !ok {
+		t.Fatal("kein Performance-Request")
+	}
+	var got struct {
+		StartDate string `json:"startDate"`
+		EndDate   string `json:"endDate"`
+	}
+	if err := json.Unmarshal(r.body, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.StartDate != "2023-06-30" || got.EndDate != "2024-06-30" {
+		t.Fatalf("dates = %s..%s", got.StartDate, got.EndDate)
+	}
+}
+
+func TestNoDepotGivesEmptyBookings(t *testing.T) {
+	h := defaultHandlers(t)
+	h["v4/accounts"] = serve([]byte(`{"accounts":[{"id":1002,"type":"02_cash","isHidden":false,"name":"Giro","balance":1,"currency":"EUR"}]}`))
+	e := newEnv(t, &fakeAuth{}, h)
+	res, out := e.call(t, "list_bookings", nil)
+	if res.IsError {
+		t.Fatalf("Fehler: %s", errText(res))
+	}
+	b, ok := out["bookings"].([]any)
+	if !ok || len(b) != 0 {
+		t.Fatalf("bookings = %v", out["bookings"])
+	}
+	if _, called := e.last("v2/bookings"); called {
+		t.Fatal("v2/bookings darf nicht aufgerufen werden")
+	}
+}
