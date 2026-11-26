@@ -1,11 +1,15 @@
 // Package session verwaltet Tokens: gültige Tokens liefern, bei Bedarf
-// erneuern oder neu anmelden, bei Auth-Fehlern einmal wiederholen und nach
-// falschen Zugangsdaten sperren.
+// erneuern oder neu anmelden, bei Auth-Fehlern einmal wiederholen, nach
+// falschen Zugangsdaten sperren und nach anderen Fehlschlägen eine Weile
+// keinen neuen Login versuchen.
 package session
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
+	"log"
 	"sync"
 	"time"
 
@@ -15,6 +19,9 @@ import (
 
 // expirySkew: Tokens gelten als abgelaufen, wenn exp in weniger als dieser Zeit erreicht ist.
 const expirySkew = 2 * time.Minute
+
+// loginBackoff: Mindestabstand zwischen zwei Logins nach einem Fehlschlag.
+const loginBackoff = 5 * time.Minute
 
 // Authenticator ist der Teil von api.Client, den die Sitzung braucht.
 type Authenticator interface {
@@ -30,7 +37,16 @@ type Manager struct {
 
 	mu     sync.Mutex
 	tokens api.Tokens
-	locked bool
+
+	// Sperre nach falschen Zugangsdaten. Sie fällt, sobald im Store andere
+	// Zugangsdaten oder andere Tokens liegen (`finanzfluss-mcp login`).
+	locked        bool
+	lockedFP      [sha256.Size]byte // Fingerabdruck der abgelehnten Zugangsdaten, nie Klartext
+	lockedRefresh string            // Refresh-Token im Store zum Zeitpunkt der Sperre
+
+	loginFF  string    // ff-Token des letzten eigenen Logins
+	retryAt  time.Time // vorher kein neuer Login
+	retryErr error     // Fehler, der bis retryAt statt eines Logins zurückkommt
 }
 
 // New erzeugt einen Manager. now darf nil sein (dann time.Now).
@@ -43,6 +59,8 @@ func New(a Authenticator, s creds.Store, now func() time.Time) *Manager {
 
 // Do ruft fn mit gültigen Tokens auf. Liefert fn api.ErrAuth, werden die
 // Tokens verworfen, einmal neu angemeldet und fn genau einmal wiederholt.
+// Lehnt fn auch frisch angemeldete Tokens ab, folgt für loginBackoff kein
+// weiterer Login.
 func (m *Manager) Do(ctx context.Context, fn func(api.Tokens) error) error {
 	t, err := m.obtain(ctx, nil)
 	if err != nil {
@@ -56,7 +74,21 @@ func (m *Manager) Do(ctx context.Context, fn func(api.Tokens) error) error {
 	if err != nil {
 		return err
 	}
-	return fn(t)
+	err = fn(t)
+	if errors.Is(err, api.ErrAuth) {
+		m.rejectedAfterLogin(t)
+	}
+	return err
+}
+
+// rejectedAfterLogin startet die Wartezeit, wenn fn Tokens aus dem letzten
+// eigenen Login abgelehnt hat: ein weiterer Login würde nichts ändern.
+func (m *Manager) rejectedAfterLogin(t api.Tokens) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if t.FF != "" && t.FF == m.loginFF {
+		m.backoff(api.ErrAuth)
+	}
 }
 
 // valid: ff und wapi vorhanden und nicht (fast) abgelaufen. Ein JWT ohne exp
@@ -81,10 +113,28 @@ func (m *Manager) valid(t api.Tokens) bool {
 // cached liest den Store neu; ok nur, wenn dort Tokens liegen.
 func (m *Manager) cached() (api.Tokens, bool) {
 	t, ok, err := m.store.LoadTokens()
-	if err != nil || !ok {
+	if err != nil {
+		log.Printf("Tokens konnten nicht gelesen werden: %v", err)
+		return api.Tokens{}, false
+	}
+	if !ok {
 		return api.Tokens{}, false
 	}
 	return t, true
+}
+
+// credentials liest die Zugangsdaten aus dem Store. Fehlende Zugangsdaten
+// sind ein normaler Zustand, andere Fehler werden protokolliert.
+func (m *Manager) credentials() (creds.Credentials, error) {
+	c, err := m.store.Credentials()
+	if err != nil && !errors.Is(err, creds.ErrNoCredentials) {
+		log.Printf("Zugangsdaten konnten nicht gelesen werden: %v", err)
+	}
+	return c, err
+}
+
+func fingerprint(c creds.Credentials) [sha256.Size]byte {
+	return sha256.Sum256([]byte(c.Email + "\x00" + c.Password))
 }
 
 // obtain liefert gültige Tokens. rejected ist das Token, mit dem fn einen
@@ -93,7 +143,15 @@ func (m *Manager) obtain(ctx context.Context, rejected *api.Tokens) (api.Tokens,
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.locked {
-		return api.Tokens{}, api.ErrBadCredentials
+		c, err := m.credentials()
+		if err != nil {
+			return api.Tokens{}, err
+		}
+		stored, _ := m.cached()
+		if fingerprint(c) == m.lockedFP && stored.Refresh == m.lockedRefresh {
+			return api.Tokens{}, api.ErrBadCredentials
+		}
+		m.locked = false // `login` wurde neu ausgeführt: einen Versuch erlauben
 	}
 
 	afterAuthFailure := rejected != nil
@@ -109,6 +167,16 @@ func (m *Manager) obtain(ctx context.Context, rejected *api.Tokens) (api.Tokens,
 	if haveStored && m.valid(stored) && !same(stored) {
 		m.tokens = stored
 		return stored, nil
+	}
+
+	// Vor Refresh oder Login: Nach `logout` nichts erneuern und nichts
+	// zurück in den Schlüsselbund schreiben.
+	c, err := m.credentials()
+	if err != nil {
+		if errors.Is(err, creds.ErrNoCredentials) {
+			m.tokens = api.Tokens{}
+		}
+		return api.Tokens{}, err
 	}
 
 	if !afterAuthFailure {
@@ -135,26 +203,41 @@ func (m *Manager) obtain(ctx context.Context, rejected *api.Tokens) (api.Tokens,
 			}
 		}
 	}
-	return m.login(ctx)
+	return m.login(ctx, c)
 }
 
 func (m *Manager) adopt(t api.Tokens) api.Tokens {
 	m.tokens = t
-	_ = m.store.SaveTokens(t)
+	if err := m.store.SaveTokens(t); err != nil {
+		log.Printf("Tokens konnten nicht gespeichert werden: %v", err)
+	}
 	return t
 }
 
-func (m *Manager) login(ctx context.Context) (api.Tokens, error) {
-	c, err := m.store.Credentials()
-	if err != nil {
-		return api.Tokens{}, err
+// backoff verhindert für loginBackoff weitere Logins; bis dahin kommt err zurück.
+func (m *Manager) backoff(err error) {
+	m.retryAt = m.now().Add(loginBackoff)
+	m.retryErr = fmt.Errorf("%w (nächster Anmeldeversuch frühestens um %s Uhr)", err, m.retryAt.Local().Format("15:04"))
+}
+
+func (m *Manager) login(ctx context.Context, c creds.Credentials) (api.Tokens, error) {
+	if m.now().Before(m.retryAt) {
+		return api.Tokens{}, m.retryErr
 	}
 	t, err := m.auth.Login(ctx, c.Email, c.Password)
 	if err != nil {
-		if errors.Is(err, api.ErrBadCredentials) {
+		switch {
+		case errors.Is(err, api.ErrBadCredentials):
 			m.locked = true
+			m.lockedFP = fingerprint(c)
+			stored, _ := m.cached()
+			m.lockedRefresh = stored.Refresh
+		case ctx.Err() == nil:
+			m.backoff(err)
 		}
 		return api.Tokens{}, err
 	}
+	m.retryAt, m.retryErr = time.Time{}, nil
+	m.loginFF = t.FF
 	return m.adopt(t), nil
 }
