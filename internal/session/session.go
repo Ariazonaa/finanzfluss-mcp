@@ -44,7 +44,7 @@ func New(a Authenticator, s creds.Store, now func() time.Time) *Manager {
 // Do ruft fn mit gültigen Tokens auf. Liefert fn api.ErrAuth, werden die
 // Tokens verworfen, einmal neu angemeldet und fn genau einmal wiederholt.
 func (m *Manager) Do(ctx context.Context, fn func(api.Tokens) error) error {
-	t, err := m.obtain(ctx, false)
+	t, err := m.obtain(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -52,7 +52,7 @@ func (m *Manager) Do(ctx context.Context, fn func(api.Tokens) error) error {
 	if !errors.Is(err, api.ErrAuth) {
 		return err
 	}
-	t, err = m.obtain(ctx, true)
+	t, err = m.obtain(ctx, &t)
 	if err != nil {
 		return err
 	}
@@ -87,22 +87,26 @@ func (m *Manager) cached() (api.Tokens, bool) {
 	return t, true
 }
 
-func (m *Manager) obtain(ctx context.Context, afterAuthFailure bool) (api.Tokens, error) {
+// obtain liefert gültige Tokens. rejected ist das Token, mit dem fn einen
+// Auth-Fehler bekam (sonst nil).
+func (m *Manager) obtain(ctx context.Context, rejected *api.Tokens) (api.Tokens, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.locked {
 		return api.Tokens{}, api.ErrBadCredentials
 	}
 
-	rejected := m.tokens
+	afterAuthFailure := rejected != nil
+	same := func(a api.Tokens) bool { return afterAuthFailure && a.FF == rejected.FF && a.WAPI == rejected.WAPI }
+	if m.valid(m.tokens) && !same(m.tokens) {
+		return m.tokens, nil // z. B. von einem parallelen Aufruf bereits erneuert
+	}
 	if afterAuthFailure {
 		m.tokens = api.Tokens{}
-	} else if m.valid(m.tokens) {
-		return m.tokens, nil
 	}
 
 	stored, haveStored := m.cached()
-	if haveStored && m.valid(stored) && !(afterAuthFailure && stored.FF == rejected.FF && stored.WAPI == rejected.WAPI) {
+	if haveStored && m.valid(stored) && !same(stored) {
 		m.tokens = stored
 		return stored, nil
 	}

@@ -15,9 +15,9 @@ import (
 
 var base = time.Date(2026, 1, 10, 12, 0, 0, 0, time.UTC)
 
-func fakeJWT(exp time.Time) string {
+func fakeJWT(exp time.Time, id int) string {
 	h := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none"}`))
-	p := base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf(`{"exp":%d}`, exp.Unix())))
+	p := base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf(`{"exp":%d,"jti":%d}`, exp.Unix(), id)))
 	return h + "." + p + ".sig"
 }
 
@@ -47,8 +47,8 @@ func (f *fakeAuth) issue() api.Tokens {
 	f.seq++
 	now := f.clk.Now()
 	return api.Tokens{
-		FF:            fakeJWT(now.Add(time.Hour)),
-		WAPI:          fakeJWT(now.Add(time.Hour)),
+		FF:            fakeJWT(now.Add(time.Hour), f.seq),
+		WAPI:          fakeJWT(now.Add(time.Hour), f.seq),
 		Refresh:       fmt.Sprintf("refresh-%d", f.seq),
 		AutoSignOutAt: now.Add(24 * time.Hour),
 	}
