@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/Ariazonaa/finanzfluss-mcp/internal/api"
@@ -16,18 +17,29 @@ type cashflowIn struct {
 }
 
 type periodOut struct {
-	Month    string  `json:"month"`
-	Income   float64 `json:"income"`
-	Expenses float64 `json:"expenses"`
-	Savings  float64 `json:"savings"`
+	Month             string  `json:"month"`              // JJJJ-MM
+	Income            float64 `json:"income"`             // Summe positiver Beträge ohne Umbuchungen und ohne Anlage-Gruppe
+	Expenses          float64 `json:"expenses"`           // Summe negativer Beträge ohne Umbuchungen und ohne Anlage-Gruppe (negativ)
+	Invested          float64 `json:"invested"`           // −Summe der Beträge in „Sparen & Anlegen“ ohne Umbuchungen
+	Savings           float64 `json:"savings"`            // Income + Expenses
+	TransfersExcluded float64 `json:"transfers_excluded"` // −Summe der negativen Umbuchungsbeträge (positiv)
 }
 
 type cashflowOut struct {
-	Periods       []periodOut `json:"periods"`
-	TotalIncome   float64     `json:"total_income"`
-	TotalExpenses float64     `json:"total_expenses"`
-	TotalSavings  float64     `json:"total_savings"`
+	Periods                []periodOut `json:"periods"`
+	TotalIncome            float64     `json:"total_income"`
+	TotalExpenses          float64     `json:"total_expenses"`
+	TotalInvested          float64     `json:"total_invested"`
+	TotalSavings           float64     `json:"total_savings"`
+	TotalTransfersExcluded float64     `json:"total_transfers_excluded"`
 }
+
+const (
+	investGroup  = "Sparen & Anlegen"
+	maxCashPages = 50
+)
+
+var errTooManyTx = errors.New("Zeitraum enthält mehr als 5000 Umsätze, bitte verkleinern")
 
 type budgetIn struct {
 	Month string `json:"month,omitempty" jsonschema:"Monat im Format JJJJ-MM (Standard: aktueller Monat)"`
@@ -41,11 +53,90 @@ type budgetOut struct {
 	Buckets   []any   `json:"buckets"`
 }
 
+// monthsBetween liefert alle Monate (JJJJ-MM) von from bis to aufsteigend; leer, wenn to vor from liegt.
+func monthsBetween(from, to string) []string {
+	f, err1 := time.Parse(dateLayout, from)
+	e, err2 := time.Parse(dateLayout, to)
+	if err1 != nil || err2 != nil || e.Before(f) {
+		return nil
+	}
+	var out []string
+	for m := time.Date(f.Year(), f.Month(), 1, 0, 0, 0, 0, time.UTC); !m.After(e); m = m.AddDate(0, 1, 0) {
+		out = append(out, m.Format("2006-01"))
+	}
+	return out
+}
+
+// fetchAllTransactions holt alle Umsätze des Zeitraums seitenweise (höchstens maxCashPages Seiten).
+func (d *deps) fetchAllTransactions(ctx context.Context, t api.Tokens, ids []int, from, to string) ([]api.Transaction, error) {
+	var all []api.Transaction
+	for page := 1; ; page++ {
+		p, err := d.c.Transactions(ctx, t, api.TxQuery{AccountIDs: ids, Page: page, PerPage: maxPerPage, From: from, To: to})
+		if err != nil {
+			return nil, err
+		}
+		if p.PageCount > maxCashPages {
+			return nil, errTooManyTx
+		}
+		all = append(all, p.Items...)
+		if page >= p.PageCount {
+			return all, nil
+		}
+	}
+}
+
+// buildCashflow aggregiert Umsätze je Monat; Umsätze außerhalb der Monate werden ignoriert.
+func buildCashflow(ms []string, txs []api.Transaction, cats map[int]api.Category) cashflowOut {
+	res := cashflowOut{Periods: make([]periodOut, len(ms))}
+	idx := make(map[string]int, len(ms))
+	for i, m := range ms {
+		res.Periods[i].Month = m
+		idx[m] = i
+	}
+	for _, x := range txs {
+		if len(x.BookingDate) < 7 {
+			continue
+		}
+		i, ok := idx[x.BookingDate[:7]]
+		if !ok {
+			continue
+		}
+		p := &res.Periods[i]
+		switch {
+		case x.IsTransfer:
+			if x.Amount < 0 {
+				p.TransfersExcluded -= x.Amount
+			}
+		case categoryGroup(x, cats) == investGroup:
+			p.Invested -= x.Amount
+		case x.Amount >= 0:
+			p.Income += x.Amount
+		default:
+			p.Expenses += x.Amount
+		}
+	}
+	for i := range res.Periods {
+		p := &res.Periods[i]
+		p.Savings = p.Income + p.Expenses
+		res.TotalIncome += p.Income
+		res.TotalExpenses += p.Expenses
+		res.TotalInvested += p.Invested
+		res.TotalTransfersExcluded += p.TransfersExcluded
+		p.Income, p.Expenses, p.Invested = round2(p.Income), round2(p.Expenses), round2(p.Invested)
+		p.Savings, p.TransfersExcluded = round2(p.Savings), round2(p.TransfersExcluded)
+	}
+	res.TotalSavings = round2(res.TotalIncome + res.TotalExpenses)
+	res.TotalIncome, res.TotalExpenses = round2(res.TotalIncome), round2(res.TotalExpenses)
+	res.TotalInvested, res.TotalTransfersExcluded = round2(res.TotalInvested), round2(res.TotalTransfersExcluded)
+	return res
+}
+
 func (d *deps) registerBudget(s *mcp.Server) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name: "get_cashflow",
-		Description: "Liefert Einnahmen, Ausgaben und Sparbetrag je Monat für den Zeitraum (Standard: die letzten 12 Monate) " +
-			"samt Summen. Liest nur, ändert nichts.",
+		Description: "Liefert Einnahmen, Ausgaben, Angelegtes und Sparbetrag je Monat für den Zeitraum (Standard: die letzten 12 Monate) " +
+			"samt Summen. Die Werte werden aus den Kontoumsätzen gerechnet; Umbuchungen zwischen eigenen Konten fallen heraus " +
+			"(ausgewiesen als transfers_excluded), und „Sparen & Anlegen“ steht getrennt als invested. Liest nur, ändert nichts.",
 		Annotations: readOnly(),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in cashflowIn) (*mcp.CallToolResult, cashflowOut, error) {
 		out := cashflowOut{Periods: []periodOut{}}
@@ -60,6 +151,10 @@ func (d *deps) registerBudget(s *mcp.Server) {
 		if err != nil {
 			return nil, out, err
 		}
+		ms := monthsBetween(from, to)
+		if len(ms) == 0 {
+			return nil, out, nil
+		}
 		err = d.m.Do(ctx, func(t api.Tokens) error {
 			ids, err := d.selectIDs(ctx, t, in.AccountIDs, false)
 			if err != nil {
@@ -68,21 +163,17 @@ func (d *deps) registerBudget(s *mcp.Server) {
 			if len(ids) == 0 {
 				return nil
 			}
-			ps, err := d.c.Cashflow(ctx, t, ids, from, to)
+			txs, err := d.fetchAllTransactions(ctx, t, ids, from, to)
 			if err != nil {
 				return err
 			}
-			out = cashflowOut{Periods: make([]periodOut, 0, len(ps))}
-			var inc, exp, sav float64
-			for _, p := range ps {
-				month := p.Date
-				if len(month) > 7 {
-					month = month[:7]
+			var cats map[int]api.Category
+			if hasParentCategory(txs) {
+				if cats, err = d.c.Categories(ctx, t); err != nil {
+					return err
 				}
-				out.Periods = append(out.Periods, periodOut{Month: month, Income: p.Income, Expenses: p.Expenses, Savings: p.Savings})
-				inc, exp, sav = inc+p.Income, exp+p.Expenses, sav+p.Savings
 			}
-			out.TotalIncome, out.TotalExpenses, out.TotalSavings = round2(inc), round2(exp), round2(sav)
+			out = buildCashflow(ms, txs, cats)
 			return nil
 		})
 		return nil, out, err

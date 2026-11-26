@@ -236,18 +236,6 @@ func TestBookings(t *testing.T) {
 	}
 }
 
-func TestCashflow(t *testing.T) {
-	c, s := serve(t, "cashflow.json")
-	got, err := c.Cashflow(ctx, tok, []int{1002}, "2026-01-01", "2026-02-28")
-	if err != nil {
-		t.Fatal(err)
-	}
-	check(t, s, "GET", "/v1/cashFlowAnalytics/summary", enc("startDate", "2026-01-01", "endDate", "2026-02-28", "granularity", "month", "accountIds[]", "1002"))
-	if len(got) != 2 || got[0] != (CashflowPeriod{Date: "2026-01-01", Income: 2000, Expenses: -1500.5, Savings: 499.5}) {
-		t.Errorf("got = %+v", got)
-	}
-}
-
 func TestBudget(t *testing.T) {
 	c, s := serve(t, "budget.json")
 	got, err := c.Budget(ctx, tok, "2026-01-01")

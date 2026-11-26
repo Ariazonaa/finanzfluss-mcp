@@ -109,11 +109,7 @@ func (d *deps) registerActivity(s *mcp.Server) {
 				o := transactionOut{ID: x.ID, AccountID: x.AccountID, Date: x.BookingDate, ValueDate: x.ValueDate,
 					Amount: x.Amount, Type: x.Type, Purpose: x.Purpose, Counterpart: x.CounterpartName,
 					Category: x.Category, IsTransfer: x.IsTransfer, IsRegular: x.IsRegular}
-				if x.CategoryParentID != 0 {
-					o.CategoryGroup = cats[x.CategoryParentID].Name
-				} else {
-					o.CategoryGroup = x.Category
-				}
+				o.CategoryGroup = categoryGroup(x, cats)
 				out.Transactions = append(out.Transactions, o)
 			}
 			return nil
@@ -169,4 +165,12 @@ func hasParentCategory(items []api.Transaction) bool {
 		}
 	}
 	return false
+}
+
+// categoryGroup liefert den Namen der Oberkategorie eines Umsatzes, sonst den seiner eigenen Kategorie.
+func categoryGroup(x api.Transaction, cats map[int]api.Category) string {
+	if x.CategoryParentID != 0 {
+		return cats[x.CategoryParentID].Name
+	}
+	return x.Category
 }

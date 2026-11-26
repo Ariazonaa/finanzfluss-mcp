@@ -170,7 +170,6 @@ func defaultHandlers(t *testing.T) map[string]http.HandlerFunc {
 		"v1/performance":                   serve(fixture(t, "performance.json")),
 		"v7/transactions":                  serve(fixture(t, "transactions.json")),
 		"v2/bookings":                      serve(fixture(t, "bookings.json")),
-		"v1/cashFlowAnalytics/summary":     serve(fixture(t, "cashflow.json")),
 		"v5/budgetBuckets/monthlyOverview": serve(fixture(t, "budget.json")),
 		"v1/investments":                   serve(fixture(t, "investments.json")),
 		"v4/categories":                    serve(fixture(t, "categories.json")),
@@ -379,8 +378,8 @@ func TestOtherToolsSmoke(t *testing.T) {
 	if out["periods"] == nil {
 		t.Fatal("periods null")
 	}
-	q := e.lastQuery("v1/cashFlowAnalytics/summary")
-	if q.Get("startDate") != "2025-12-01" || q.Get("endDate") != "2026-11-30" {
+	q := e.lastQuery("v7/transactions")
+	if q.Get("minDate") != "2025-12-01" || q.Get("maxDate") != "2026-11-30" {
 		t.Fatalf("q = %v", q)
 	}
 	_, out = e.call(t, "get_budget", nil)
@@ -455,5 +454,156 @@ func TestTransactionsCategories(t *testing.T) {
 	}
 	if e.lastQuery("v4/categories") == nil {
 		t.Error("Kategorien nicht abgefragt")
+	}
+}
+
+const cashCategories = `{"categories":[
+{"id":600,"name":"Einnahmen","parentId":null},
+{"id":601,"name":"Gehalt","parentId":600},
+{"id":610,"name":"Lebenshaltung","parentId":null},
+{"id":611,"name":"Lebensmittel & Getränke","parentId":610},
+{"id":620,"name":"Sparen & Anlegen","parentId":null},
+{"id":621,"name":"Wertpapieranlage","parentId":620},
+{"id":622,"name":"Festgeld / Tagesgeld / Sparkonto","parentId":620},
+{"id":630,"name":"Bank & Kredit","parentId":null},
+{"id":631,"name":"Kontentransfer","parentId":630}
+]}`
+
+func cashTx(id int, date string, amount float64, transfer bool, cat string) string {
+	c := "null"
+	if cat != "" {
+		c = cat
+	}
+	return fmt.Sprintf(`{"id":%d,"accountId":1002,"type":"debit","amount":%v,"valueDate":"%s","bookingDate":"%s","purpose":null,"counterpartName":null,"isRegular":false,"isInterAccountTransfer":%v,"category":%s}`,
+		id, amount, date, date, transfer, c)
+}
+
+func cashPage(page, pageCount int, txs ...string) []byte {
+	return []byte(fmt.Sprintf(`{"transactions":[%s],"paging":{"page":%d,"perPage":100,"pageCount":%d,"totalItemCount":%d},"meta":{"totalSum":0}}`,
+		strings.Join(txs, ","), page, pageCount, len(txs)))
+}
+
+func cashEnv(t *testing.T, tx http.HandlerFunc) *env {
+	h := defaultHandlers(t)
+	h["v7/transactions"] = tx
+	h["v4/categories"] = serve([]byte(cashCategories))
+	return newEnv(t, &fakeAuth{}, h)
+}
+
+func periodsOf(t *testing.T, out map[string]any) []map[string]any {
+	t.Helper()
+	raw, ok := out["periods"].([]any)
+	if !ok {
+		t.Fatalf("periods = %v", out["periods"])
+	}
+	res := make([]map[string]any, len(raw))
+	for i, p := range raw {
+		res[i] = p.(map[string]any)
+	}
+	return res
+}
+
+func TestCashflowFromTransactions(t *testing.T) {
+	body := cashPage(1, 1,
+		cashTx(1, "2026-01-05", 2000, false, `{"id":601,"name":"Gehalt","parentId":600}`),
+		cashTx(2, "2026-01-10", -50, false, `{"id":611,"name":"Lebensmittel & Getränke","parentId":610}`),
+		cashTx(3, "2026-01-15", -300, false, `{"id":621,"name":"Wertpapieranlage","parentId":620}`),
+		cashTx(4, "2026-01-20", -41000, true, `{"id":631,"name":"Kontentransfer","parentId":630}`),
+		cashTx(5, "2026-01-20", 41000, true, `{"id":631,"name":"Kontentransfer","parentId":630}`),
+		cashTx(6, "2026-03-02", 100, false, `{"id":622,"name":"Festgeld / Tagesgeld / Sparkonto","parentId":620}`),
+		cashTx(7, "2026-03-03", -20, false, ""),
+		cashTx(8, "2026-05-01", -999, false, ""), // außerhalb der Monate
+	)
+	e := cashEnv(t, serve(body))
+	res, out := e.call(t, "get_cashflow", map[string]any{"from": "2026-01-01", "to": "2026-03-31"})
+	if res.IsError {
+		t.Fatal(errText(res))
+	}
+	ps := periodsOf(t, out)
+	if len(ps) != 3 || ps[0]["month"] != "2026-01" || ps[1]["month"] != "2026-02" || ps[2]["month"] != "2026-03" {
+		t.Fatalf("periods = %v", ps)
+	}
+	want := []map[string]float64{
+		{"income": 2000, "expenses": -50, "invested": 300, "savings": 1950, "transfers_excluded": 41000},
+		{"income": 0, "expenses": 0, "invested": 0, "savings": 0, "transfers_excluded": 0},
+		{"income": 0, "expenses": -20, "invested": -100, "savings": -20, "transfers_excluded": 0},
+	}
+	for i, w := range want {
+		for k, v := range w {
+			if ps[i][k] != v {
+				t.Errorf("%s %s = %v, erwartet %v", ps[i]["month"], k, ps[i][k], v)
+			}
+		}
+	}
+	for k, v := range map[string]float64{"total_income": 2000, "total_expenses": -70, "total_invested": 200,
+		"total_savings": 1930, "total_transfers_excluded": 41000} {
+		if out[k] != v {
+			t.Errorf("%s = %v, erwartet %v", k, out[k], v)
+		}
+	}
+	q := e.lastQuery("v7/transactions")
+	if q.Get("minDate") != "2026-01-01" || q.Get("maxDate") != "2026-03-31" || q.Get("perPage") != "100" {
+		t.Errorf("q = %v", q)
+	}
+}
+
+func TestCashflowPaging(t *testing.T) {
+	var mu sync.Mutex
+	var pages []string
+	e := cashEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Query().Get("page")
+		mu.Lock()
+		pages = append(pages, p)
+		mu.Unlock()
+		n := 1
+		if p == "2" {
+			n = 2
+		}
+		serve(cashPage(n, 2, cashTx(10+n, "2026-02-10", -10, false, ""))).ServeHTTP(w, r)
+	})
+	res, out := e.call(t, "get_cashflow", map[string]any{"from": "2026-02-01", "to": "2026-02-28"})
+	if res.IsError {
+		t.Fatal(errText(res))
+	}
+	if out["total_expenses"] != -20.0 {
+		t.Errorf("total_expenses = %v", out["total_expenses"])
+	}
+	if len(pages) != 2 || pages[0] != "1" || pages[1] != "2" {
+		t.Errorf("Seiten = %v", pages)
+	}
+}
+
+func TestCashflowTooManyPages(t *testing.T) {
+	var mu sync.Mutex
+	calls := 0
+	e := cashEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		serve(cashPage(1, 51, cashTx(1, "2026-02-10", -10, false, ""))).ServeHTTP(w, r)
+	})
+	res, _ := e.call(t, "get_cashflow", map[string]any{"from": "2026-02-01", "to": "2026-02-28"})
+	if !res.IsError || !strings.Contains(errText(res), "mehr als 5000 Umsätze") {
+		t.Fatalf("res = %v", errText(res))
+	}
+	if calls > 1 {
+		t.Errorf("%d Abrufe", calls)
+	}
+}
+
+func TestCashflowToBeforeFrom(t *testing.T) {
+	e := cashEnv(t, serve(cashPage(1, 1)))
+	res, out := e.call(t, "get_cashflow", map[string]any{"from": "2026-03-01", "to": "2026-01-31"})
+	if res.IsError {
+		t.Fatal(errText(res))
+	}
+	if ps, ok := out["periods"].([]any); !ok || len(ps) != 0 {
+		t.Errorf("periods = %v", out["periods"])
+	}
+	if out["total_income"] != 0.0 {
+		t.Errorf("total_income = %v", out["total_income"])
+	}
+	if _, ok := e.last("v7/transactions"); ok {
+		t.Error("Umsätze abgerufen")
 	}
 }

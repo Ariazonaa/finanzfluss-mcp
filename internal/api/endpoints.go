@@ -350,31 +350,6 @@ func (c *Client) Bookings(ctx context.Context, t Tokens, bq BookingQuery) (Booki
 	return out, nil
 }
 
-// Cashflow liefert Einnahmen, Ausgaben und Sparbetrag je Monat.
-func (c *Client) Cashflow(ctx context.Context, t Tokens, accountIDs []int, from, to string) ([]CashflowPeriod, error) {
-	q := url.Values{}
-	q.Set("startDate", from)
-	q.Set("endDate", to)
-	q.Set("granularity", "month")
-	idParam(q, "accountIds", accountIDs)
-	var raw struct {
-		Periods []struct {
-			Date     string  `json:"date"`
-			Income   float64 `json:"income"`
-			Expenses float64 `json:"expenses"`
-			Savings  float64 `json:"savings"`
-		} `json:"periods"`
-	}
-	if err := c.getJSON(ctx, t, "v1/cashFlowAnalytics/summary", q, &raw); err != nil {
-		return nil, err
-	}
-	out := make([]CashflowPeriod, 0, len(raw.Periods))
-	for _, p := range raw.Periods {
-		out = append(out, CashflowPeriod{Date: p.Date, Income: p.Income, Expenses: p.Expenses, Savings: p.Savings})
-	}
-	return out, nil
-}
-
 // Budget liefert die Budget-Monatsübersicht; month hat die Form YYYY-MM-01.
 func (c *Client) Budget(ctx context.Context, t Tokens, month string) (Budget, error) {
 	q := url.Values{}

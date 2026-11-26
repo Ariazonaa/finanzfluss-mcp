@@ -154,14 +154,6 @@ type BookingsPage struct {
 	TotalCount int
 }
 
-// CashflowPeriod ist ein Monat der Cashflow-Auswertung.
-type CashflowPeriod struct {
-	Date     string
-	Income   float64
-	Expenses float64
-	Savings  float64
-}
-
 // Budget ist die Monatsübersicht der Budgets; die Bucket-Form ist unbekannt
 // und wird unverändert durchgereicht.
 type Budget struct {
