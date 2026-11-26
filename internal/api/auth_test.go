@@ -1,0 +1,114 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+)
+
+func TestLoginSendsJSONAndParsesTokens(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v3/auth/login" {
+			t.Errorf("Request = %s %s", r.Method, r.URL.Path)
+		}
+		var body map[string]string
+		json.NewDecoder(r.Body).Decode(&body)
+		if len(body) != 2 || body["email"] != "a@example.org" || body["password"] != "pw" {
+			t.Errorf("Body = %v", body)
+		}
+		if r.Header.Get("Content-Type") != "application/json" || r.Header.Get("User-Agent") != "ua" {
+			t.Errorf("Header = %v", r.Header)
+		}
+		w.WriteHeader(201)
+		w.Write([]byte(`{"ffAccessToken":"ff","wapiAccessToken":"wapi","refreshToken":"ref","autoSignOutAt":"2026-11-27T15:59:27Z","extra":1}`))
+	}))
+	defer srv.Close()
+	tok, err := New(srv.URL, "ua").Login(context.Background(), "a@example.org", "pw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := time.Date(2026, 11, 27, 15, 59, 27, 0, time.UTC)
+	if tok.FF != "ff" || tok.WAPI != "wapi" || tok.Refresh != "ref" || !tok.AutoSignOutAt.Equal(want) {
+		t.Errorf("tok = %+v", tok)
+	}
+}
+
+func TestLoginWrongPasswordIsBadCredentials(t *testing.T) {
+	for _, status := range []int{400, 401, 422} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(status)
+			w.Write([]byte(`{"code":40100,"title":"Unauthorized","message":"x"}`))
+		}))
+		_, err := New(srv.URL, "ua").Login(context.Background(), "a@example.org", "bad")
+		srv.Close()
+		if !errors.Is(err, ErrBadCredentials) {
+			t.Errorf("Status %d: err = %v", status, err)
+		}
+	}
+}
+
+func TestLoginServerErrorsAreHTTPError(t *testing.T) {
+	for _, status := range []int{429, 500, 503} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(status)
+		}))
+		_, err := New(srv.URL, "ua").Login(context.Background(), "a", "b")
+		srv.Close()
+		var he *HTTPError
+		if !errors.As(err, &he) || he.Status != status || errors.Is(err, ErrBadCredentials) {
+			t.Errorf("Status %d: err = %v", status, err)
+		}
+	}
+}
+
+func TestLoginOTPHint(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(201)
+		w.Write([]byte(`{"otpRequired":true}`))
+	}))
+	defer srv.Close()
+	_, err := New(srv.URL, "ua").Login(context.Background(), "a", "b")
+	if !errors.Is(err, ErrOTPRequired) {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestRefreshPutsTokenInQueryOnly(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v2/auth/refreshAuth" {
+			t.Errorf("Request = %s %s", r.Method, r.URL.Path)
+		}
+		if r.URL.Query().Get("refresh_token") != "old-ref" {
+			t.Errorf("Query = %q", r.URL.RawQuery)
+		}
+		if r.Header.Get("Authorization") != "" || r.Header.Get("wapi-authorization") != "" {
+			t.Errorf("Auth-Header gesetzt: %v", r.Header)
+		}
+		w.WriteHeader(201)
+		w.Write([]byte(`{"ffAccessToken":"ff2","wapiAccessToken":"wapi2","refreshToken":"ref2","autoSignOutAt":"2026-11-27T16:22:13Z"}`))
+	}))
+	defer srv.Close()
+	tok, err := New(srv.URL, "ua").Refresh(context.Background(), "old-ref")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tok.FF != "ff2" || tok.Refresh != "ref2" || tok.AutoSignOutAt.IsZero() {
+		t.Errorf("tok = %+v", tok)
+	}
+}
+
+func TestRefreshUnauthorizedIsErrAuth(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(401)
+		w.Write([]byte(`{"code":40112,"title":"WAPI Unauthorized","message":"m"}`))
+	}))
+	defer srv.Close()
+	_, err := New(srv.URL, "ua").Refresh(context.Background(), "x")
+	if !errors.Is(err, ErrAuth) {
+		t.Errorf("err = %v", err)
+	}
+}
