@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -110,5 +111,22 @@ func TestRefreshUnauthorizedIsErrAuth(t *testing.T) {
 	_, err := New(srv.URL, "ua").Refresh(context.Background(), "x")
 	if !errors.Is(err, ErrAuth) {
 		t.Errorf("err = %v", err)
+	}
+}
+
+func TestUnreadableTokenResponseDoesNotLeakBody(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(201)
+		w.Write([]byte(`{"ffAccessToken":"ff","refreshToken":"opaque-secret","autoSignOutAt":123}`))
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "ua")
+	_, err := c.Login(context.Background(), "a", "b")
+	if err == nil || strings.Contains(err.Error(), "opaque-secret") {
+		t.Errorf("Login: err = %v", err)
+	}
+	_, err = c.Refresh(context.Background(), "x")
+	if err == nil || strings.Contains(err.Error(), "opaque-secret") {
+		t.Errorf("Refresh: err = %v", err)
 	}
 }

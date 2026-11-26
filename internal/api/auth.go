@@ -26,7 +26,8 @@ type tokenResponse struct {
 func parseTokens(status int, body []byte) (Tokens, error) {
 	var r tokenResponse
 	if err := json.Unmarshal(body, &r); err != nil {
-		return Tokens{}, newHTTPError(status, body)
+		// Kein Körper im Fehler: er enthält die Tokens.
+		return Tokens{}, &HTTPError{Status: status, Snippet: "Anmeldeantwort nicht lesbar"}
 	}
 	if r.FF == "" {
 		if strings.Contains(strings.ToLower(string(body)), "otp") {
