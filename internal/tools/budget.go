@@ -70,6 +70,7 @@ func monthsBetween(from, to string) []string {
 // fetchAllTransactions holt alle Umsätze des Zeitraums seitenweise (höchstens maxCashPages Seiten).
 func (d *deps) fetchAllTransactions(ctx context.Context, t api.Tokens, ids []int, from, to string) ([]api.Transaction, error) {
 	var all []api.Transaction
+	seen := map[int]bool{}
 	for page := 1; ; page++ {
 		p, err := d.c.Transactions(ctx, t, api.TxQuery{AccountIDs: ids, Page: page, PerPage: maxPerPage, From: from, To: to})
 		if err != nil {
@@ -78,7 +79,14 @@ func (d *deps) fetchAllTransactions(ctx context.Context, t api.Tokens, ids []int
 		if p.PageCount > maxCashPages {
 			return nil, errTooManyTx
 		}
-		all = append(all, p.Items...)
+		for _, x := range p.Items {
+			// Die Sortierung nach Buchungsdatum hat keinen Tiebreaker, Umsätze können auf zwei Seiten auftauchen.
+			if x.ID != 0 && seen[x.ID] {
+				continue
+			}
+			seen[x.ID] = true
+			all = append(all, x)
+		}
 		if page >= p.PageCount {
 			return all, nil
 		}
@@ -161,6 +169,7 @@ func (d *deps) registerBudget(s *mcp.Server) {
 				return err
 			}
 			if len(ids) == 0 {
+				out = buildCashflow(ms, nil, nil)
 				return nil
 			}
 			txs, err := d.fetchAllTransactions(ctx, t, ids, from, to)

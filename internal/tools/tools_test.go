@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -510,6 +511,7 @@ func TestCashflowFromTransactions(t *testing.T) {
 		cashTx(3, "2026-01-15", -300, false, `{"id":621,"name":"Wertpapieranlage","parentId":620}`),
 		cashTx(4, "2026-01-20", -41000, true, `{"id":631,"name":"Kontentransfer","parentId":630}`),
 		cashTx(5, "2026-01-20", 41000, true, `{"id":631,"name":"Kontentransfer","parentId":630}`),
+		cashTx(9, "2026-01-25", -500, true, `{"id":622,"name":"Festgeld / Tagesgeld / Sparkonto","parentId":620}`),
 		cashTx(6, "2026-03-02", 100, false, `{"id":622,"name":"Festgeld / Tagesgeld / Sparkonto","parentId":620}`),
 		cashTx(7, "2026-03-03", -20, false, ""),
 		cashTx(8, "2026-05-01", -999, false, ""), // außerhalb der Monate
@@ -524,7 +526,7 @@ func TestCashflowFromTransactions(t *testing.T) {
 		t.Fatalf("periods = %v", ps)
 	}
 	want := []map[string]float64{
-		{"income": 2000, "expenses": -50, "invested": 300, "savings": 1950, "transfers_excluded": 41000},
+		{"income": 2000, "expenses": -50, "invested": 300, "savings": 1950, "transfers_excluded": 41500},
 		{"income": 0, "expenses": 0, "invested": 0, "savings": 0, "transfers_excluded": 0},
 		{"income": 0, "expenses": -20, "invested": -100, "savings": -20, "transfers_excluded": 0},
 	}
@@ -536,7 +538,7 @@ func TestCashflowFromTransactions(t *testing.T) {
 		}
 	}
 	for k, v := range map[string]float64{"total_income": 2000, "total_expenses": -70, "total_invested": 200,
-		"total_savings": 1930, "total_transfers_excluded": 41000} {
+		"total_savings": 1930, "total_transfers_excluded": 41500} {
 		if out[k] != v {
 			t.Errorf("%s = %v, erwartet %v", k, out[k], v)
 		}
@@ -605,5 +607,45 @@ func TestCashflowToBeforeFrom(t *testing.T) {
 	}
 	if _, ok := e.last("v7/transactions"); ok {
 		t.Error("Umsätze abgerufen")
+	}
+}
+
+func TestCashflowNoAccounts(t *testing.T) {
+	h := defaultHandlers(t)
+	h["v4/accounts"] = serve([]byte(`{"accounts":[]}`))
+	e := newEnv(t, &fakeAuth{}, h)
+	res, out := e.call(t, "get_cashflow", map[string]any{"from": "2026-01-01", "to": "2026-02-28"})
+	if res.IsError {
+		t.Fatal(errText(res))
+	}
+	if ps := periodsOf(t, out); len(ps) != 2 || ps[1]["month"] != "2026-02" || ps[0]["income"] != 0.0 {
+		t.Errorf("periods = %v", ps)
+	}
+}
+
+func TestCashflowDedupAcrossPages(t *testing.T) {
+	e := cashEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		n := 1
+		if r.URL.Query().Get("page") == "2" {
+			n = 2
+		}
+		serve(cashPage(n, 2, cashTx(77, "2026-02-10", -10, false, ""), cashTx(80+n, "2026-02-11", -1, false, ""))).ServeHTTP(w, r)
+	})
+	_, out := e.call(t, "get_cashflow", map[string]any{"from": "2026-02-01", "to": "2026-02-28"})
+	if out["total_expenses"] != -12.0 {
+		t.Errorf("total_expenses = %v", out["total_expenses"])
+	}
+}
+
+func TestCashflowNoNegativeZero(t *testing.T) {
+	e := cashEnv(t, serve(cashPage(1, 1,
+		cashTx(1, "2026-02-01", 0.3, false, ""), cashTx(2, "2026-02-02", -0.1, false, ""), cashTx(3, "2026-02-03", -0.2, false, ""))))
+	_, out := e.call(t, "get_cashflow", map[string]any{"from": "2026-02-01", "to": "2026-02-28"})
+	b, _ := json.Marshal(out["periods"])
+	if strings.Contains(string(b), "-0,") || strings.Contains(string(b), "-0}") || math.Signbit(out["total_savings"].(float64)) {
+		t.Errorf("negatives Null: %s", b)
+	}
+	if math.Signbit(round2(-1e-17)) {
+		t.Error("round2(-1e-17) negativ")
 	}
 }

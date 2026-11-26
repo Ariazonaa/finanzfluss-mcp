@@ -97,4 +97,10 @@ func (d *deps) selectIDs(ctx context.Context, t api.Tokens, explicit []int, depo
 	return ids, nil
 }
 
-func round2(x float64) float64 { return math.Round(x*100) / 100 }
+func round2(x float64) float64 {
+	r := math.Round(x*100) / 100
+	if r == 0 {
+		return 0 // kein negatives Null
+	}
+	return r
+}
