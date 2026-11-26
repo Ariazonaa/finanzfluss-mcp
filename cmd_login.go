@@ -21,21 +21,30 @@ import (
 // dieses kein Terminal ist) und speichert sie nach erfolgreicher Anmeldung im Schlüsselbund.
 func cmdLogin() int {
 	br := bufio.NewReader(os.Stdin)
-	fd := int(os.Stdin.Fd())
-	readPassword := func() (string, error) {
-		if term.IsTerminal(fd) {
+	readPassword := passwordReader(os.Stdin, br, os.Stderr)
+	client := api.New(baseURL, userAgent())
+	return runLogin(br, os.Stdout, readPassword, client, creds.NewKeyring())
+}
+
+// passwordReader liest das Passwort ohne Echo, wenn in ein Terminal ist,
+// sonst als Zeile aus br. Im zweiten Fall steht vorab ein Hinweis auf errOut.
+func passwordReader(in *os.File, br *bufio.Reader, errOut io.Writer) func() (string, error) {
+	fd := int(in.Fd())
+	if term.IsTerminal(fd) {
+		return func() (string, error) {
 			b, err := term.ReadPassword(fd)
-			fmt.Fprintln(os.Stderr)
+			fmt.Fprintln(errOut)
 			return string(b), err
 		}
+	}
+	fmt.Fprintln(errOut, "Hinweis: Eingabe ist sichtbar, weil kein Terminal erkannt wurde.")
+	return func() (string, error) {
 		line, err := br.ReadString('\n')
 		if err != nil && line == "" {
 			return "", err
 		}
 		return line, nil
 	}
-	client := api.New(baseURL, userAgent())
-	return runLogin(br, os.Stdout, readPassword, client, creds.NewKeyring())
 }
 
 // runLogin führt die Anmeldung aus. Eingabeaufforderungen und Fehler gehen nach stderr,
@@ -54,8 +63,9 @@ func runLogin(in io.Reader, out io.Writer, readPassword func() (string, error), 
 	if err != nil {
 		pw = ""
 	}
-	pw = strings.TrimSpace(pw)
-	if email == "" || pw == "" {
+	// Nur das Zeilenende entfernen: Leerzeichen können Teil des Passworts sein.
+	pw = strings.TrimRight(pw, "\r\n")
+	if email == "" || strings.TrimSpace(pw) == "" {
 		fmt.Fprintln(os.Stderr, "E-Mail und Passwort angeben")
 		return 1
 	}

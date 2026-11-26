@@ -18,13 +18,15 @@ import (
 )
 
 type fakeAuth struct {
-	tokens api.Tokens
-	err    error
-	calls  int
+	tokens   api.Tokens
+	err      error
+	calls    int
+	password string
 }
 
 func (f *fakeAuth) Login(ctx context.Context, email, password string) (api.Tokens, error) {
 	f.calls++
+	f.password = password
 	return f.tokens, f.err
 }
 
@@ -217,5 +219,44 @@ func TestServeStdoutOnlyProtocol(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("Prozess endet nach stdin-EOF nicht")
+	}
+}
+
+func TestLoginKeepsPasswordSpaces(t *testing.T) {
+	keyring.MockInit()
+	store := creds.NewKeyring()
+	a := &fakeAuth{tokens: api.Tokens{FF: "ff", WAPI: "wapi", Refresh: "r", AutoSignOutAt: time.Now().Add(time.Hour).UTC().Truncate(time.Second)}}
+	code := runLogin(strings.NewReader("max@example.org\n"), &strings.Builder{}, func() (string, error) { return "  geh eim \r\n", nil }, a, store)
+	if code != 0 {
+		t.Fatalf("Exit-Code = %d", code)
+	}
+	if a.password != "  geh eim " {
+		t.Fatalf("Login mit Passwort %q", a.password)
+	}
+	if c, err := store.Credentials(); err != nil || c.Password != "  geh eim " {
+		t.Fatalf("gespeichert: %q %v", c.Password, err)
+	}
+}
+
+func TestPasswordReaderWarnsWithoutTerminal(t *testing.T) {
+	f, err := os.CreateTemp(t.TempDir(), "stdin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString("geheim\n"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Seek(0, 0); err != nil {
+		t.Fatal(err)
+	}
+	var errOut strings.Builder
+	read := passwordReader(f, bufio.NewReader(f), &errOut)
+	if !strings.Contains(errOut.String(), "Hinweis: Eingabe ist sichtbar, weil kein Terminal erkannt wurde.") {
+		t.Fatalf("stderr = %q", errOut.String())
+	}
+	pw, err := read()
+	if err != nil || pw != "geheim\n" {
+		t.Fatalf("pw=%q err=%v", pw, err)
 	}
 }
