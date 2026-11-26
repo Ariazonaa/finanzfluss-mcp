@@ -36,9 +36,11 @@ Der Befehl fragt E-Mail-Adresse und Passwort deines Finanzfluss-Kontos ab, prüf
 finanzfluss-mcp logout
 ```
 
-entfernt Zugangsdaten und Tokens wieder aus dem Schlüsselbund.
+entfernt Zugangsdaten und Tokens wieder aus dem Schlüsselbund. Beende danach laufende Server (Claude Desktop bzw. Claude-Code-Sitzungen neu starten): Sie melden sich nicht mehr neu an und antworten mit „keine Zugangsdaten“.
 
-Alternativ kannst du die Zugangsdaten über die Umgebungsvariablen `FINANZFLUSS_EMAIL` und `FINANZFLUSS_PASSWORD` übergeben (siehe Beispiel unten). Sie haben Vorrang vor dem Schlüsselbund; die Tokens liegen dann nur im Arbeitsspeicher.
+Alternativ kannst du die Zugangsdaten über die Umgebungsvariablen `FINANZFLUSS_EMAIL` und `FINANZFLUSS_PASSWORD` übergeben (siehe Beispiel unten). Sie haben Vorrang vor dem Schlüsselbund; die Tokens liegen dann nur im Arbeitsspeicher. **Achtung:** Trägst du die Variablen in die MCP-Konfiguration ein, steht dein Passwort im Klartext in dieser Datei (`claude_desktop_config.json` bzw. `~/.claude.json`). Empfohlen ist daher `finanzfluss-mcp login`.
+
+**Falsches Passwort:** Lehnt Finanzfluss die Zugangsdaten ab, versucht ein laufender Server keine weitere Anmeldung, bis du `finanzfluss-mcp login` erneut ausführst oder den Server neu startest. Schlägt die Anmeldung aus einem anderen Grund fehl (z. B. Finanzfluss nicht erreichbar), wartet er 5 Minuten bis zum nächsten Versuch.
 
 **Zwei-Faktor-Anmeldung (2FA) wird noch nicht unterstützt.** Konten mit aktivierter 2FA können sich derzeit nicht anmelden.
 
@@ -64,7 +66,7 @@ Trage den Server in die Datei `claude_desktop_config.json` ein (in Claude Deskto
 }
 ```
 
-Unter Windows den Pfad mit doppelten Backslashes angeben, z. B. `C:\Programme\finanzfluss-mcp\finanzfluss-mcp.exe`. Wenn du die Zugangsdaten nicht im Schlüsselbund ablegen möchtest, ergänze einen `env`-Block:
+Unter Windows den Pfad mit doppelten Backslashes angeben, z. B. `"C:\\Program Files\\finanzfluss-mcp\\finanzfluss-mcp.exe"`. Wenn du die Zugangsdaten nicht im Schlüsselbund ablegen möchtest, ergänze einen `env`-Block (das Passwort steht dann im Klartext in der Datei, siehe [Anmeldung](#anmeldung)):
 
 ```json
 {
@@ -95,12 +97,13 @@ Danach Claude Desktop neu starten. Du kannst dann z. B. fragen: „Wie viel habe
 | `get_cashflow` | Einnahmen, Ausgaben und Sparbetrag je Monat (Standard: letzte 12 Monate) | `from`, `to`, `account_ids` |
 | `get_budget` | Budget-Monatsübersicht mit Budgetsumme, Ausgaben und Kategorien | `month` (`JJJJ-MM`) |
 
-Datumsangaben haben das Format `JJJJ-MM-TT`. Ohne Angabe von Konto-IDs werden alle sichtbaren Konten verwendet. Alle Tools sind als nur lesend gekennzeichnet.
+Datumsangaben haben das Format `JJJJ-MM-TT`. Ohne Angabe von IDs verwenden die Tools alle sichtbaren Konten, `list_bookings` alle sichtbaren Depots. Alle Tools sind als nur lesend gekennzeichnet.
 
 ## Datenschutz
 
-- E-Mail-Adresse, Passwort und Tokens liegen ausschließlich im Schlüsselbund deines Betriebssystems (oder, bei Nutzung der Umgebungsvariablen, nur im Arbeitsspeicher). Sie erscheinen weder in Logs noch in Fehlermeldungen oder Tool-Antworten.
-- Der Server sendet Daten ausschließlich an `hippoverse.finanzfluss.de`, den Dienst, den auch die Finanzfluss-App nutzt. Es gibt keine Telemetrie und keine weiteren Verbindungen.
+- Nach `finanzfluss-mcp login` liegen E-Mail-Adresse, Passwort und Tokens im Schlüsselbund deines Betriebssystems. Mit den Umgebungsvariablen stehen E-Mail-Adresse und Passwort dort, wo du sie setzt (in der MCP-Konfiguration im Klartext); die Tokens liegen dann nur im Arbeitsspeicher.
+- Passwort und Tokens werden nicht protokolliert. Tokens und Refresh-URLs werden aus Fehlermeldungen entfernt; schlägt die Anmeldung fehl, meldet der Server nur den HTTP-Status. Protokolle gehen nur auf stderr.
+- Der Server ruft nur die fest eingetragene Adresse `https://hippoverse.finanzfluss.de/api/` auf, die undokumentierte Schnittstelle des Finanzfluss Copilot, und folgt keinen Weiterleitungen. Der Code enthält keine Telemetrie.
 - Was ein Tool zurückgibt, sieht der KI-Assistent, den du anbindest. Bedenke das, bevor du Kontodaten in einem Dienst verwendest, dem du nicht vertraust.
 
 ## Lizenz

@@ -9,6 +9,9 @@ builds:
       - CGO_ENABLED=0
     goos: [windows, linux, darwin]
     goarch: [amd64, arm64]
+    flags:
+      - -trimpath
+    mod_timestamp: "{{ .CommitTimestamp }}"
     ldflags:
       - -s -w -X main.version={{.Version}}
 
