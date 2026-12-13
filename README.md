@@ -106,6 +106,10 @@ Datumsangaben haben das Format `JJJJ-MM-TT`. Ohne Angabe von IDs verwenden die T
 - Der Server ruft nur die fest eingetragene Adresse `https://hippoverse.finanzfluss.de/api/` auf, die undokumentierte Schnittstelle des Finanzfluss Copilot, und folgt keinen Weiterleitungen. Der Code enthält keine Telemetrie.
 - Was ein Tool zurückgibt, sieht der KI-Assistent, den du anbindest. Bedenke das, bevor du Kontodaten in einem Dienst verwendest, dem du nicht vertraust.
 
+## Mitmachen
+
+Issues und Pull Requests sind willkommen. Wenn du KI benutzt, lies bitte vorher die [KI-Richtlinie](AI_POLICY.md).
+
 ## Lizenz
 
 [MIT](LICENSE)
