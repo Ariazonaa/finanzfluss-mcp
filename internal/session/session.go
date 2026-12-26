@@ -49,6 +49,8 @@ type Manager struct {
 	loginFF  string    // ff-Token des letzten eigenen Logins
 	retryAt  time.Time // vorher kein neuer Login
 	retryErr error     // Fehler, der bis retryAt statt eines Logins zurückkommt
+
+	refreshRetryAt time.Time // vorher kein neuer Refresh
 }
 
 // New erzeugt einen Manager. now darf nil sein (dann time.Now).
@@ -190,13 +192,19 @@ func (m *Manager) obtain(ctx context.Context, rejected *api.Tokens) (api.Tokens,
 		if !haveStored {
 			signOut = m.tokens.AutoSignOutAt
 		}
-		if refresh != "" && m.now().Before(signOut) {
+		if refresh != "" && m.now().Before(signOut) && !m.now().Before(m.refreshRetryAt) {
 			t, err := m.auth.Refresh(ctx, refresh)
 			if err == nil {
 				return m.adopt(c, t)
 			}
 			if ctx.Err() != nil {
 				return api.Tokens{}, ctx.Err()
+			}
+			// Hat die API geantwortet (5xx, Token abgelehnt), wartet auch der Refresh.
+			// Ohne Antwort (Netz weg) darf ihn der nächste Aufruf wiederholen.
+			var he *api.HTTPError
+			if errors.As(err, &he) || errors.Is(err, api.ErrAuth) {
+				m.refreshRetryAt = m.now().Add(loginBackoff)
 			}
 			// Anderer Prozess war evtl. schneller.
 			if again, ok := m.cached(); ok && m.valid(again) && again.Refresh != refresh {
