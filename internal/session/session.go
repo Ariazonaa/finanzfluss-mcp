@@ -23,6 +23,8 @@ const expirySkew = 2 * time.Minute
 // loginBackoff: Mindestabstand zwischen zwei Logins nach einem Fehlschlag.
 const loginBackoff = 5 * time.Minute
 
+var errCredentialsChanged = errors.New("Zugangsdaten wurden gerade geändert, bitte noch einmal versuchen")
+
 // Authenticator ist der Teil von api.Client, den die Sitzung braucht.
 type Authenticator interface {
 	Login(ctx context.Context, email, password string) (api.Tokens, error)
@@ -191,7 +193,7 @@ func (m *Manager) obtain(ctx context.Context, rejected *api.Tokens) (api.Tokens,
 		if refresh != "" && m.now().Before(signOut) {
 			t, err := m.auth.Refresh(ctx, refresh)
 			if err == nil {
-				return m.adopt(t), nil
+				return m.adopt(c, t)
 			}
 			if ctx.Err() != nil {
 				return api.Tokens{}, ctx.Err()
@@ -206,12 +208,30 @@ func (m *Manager) obtain(ctx context.Context, rejected *api.Tokens) (api.Tokens,
 	return m.login(ctx, c)
 }
 
-func (m *Manager) adopt(t api.Tokens) api.Tokens {
-	m.tokens = t
+// adopt übernimmt Tokens, die mit den Zugangsdaten c geholt wurden. Während der
+// Anfrage kann ein anderer Prozess `logout` oder `login` ausgeführt haben: Dann
+// werden die Tokens verworfen, statt den Store damit zu überschreiben.
+func (m *Manager) adopt(c creds.Credentials, t api.Tokens) (api.Tokens, error) {
+	m.tokens = api.Tokens{}
+	switch cur, err := m.credentials(); {
+	case err != nil:
+		return api.Tokens{}, err
+	case cur != c:
+		return api.Tokens{}, errCredentialsChanged
+	}
 	if err := m.store.SaveTokens(t); err != nil {
 		log.Printf("Tokens konnten nicht gespeichert werden: %v", err)
 	}
-	return t
+	// `logout` löscht zuerst die Zugangsdaten, dann die Tokens. Fehlen sie erst
+	// jetzt, können die eben geschriebenen Tokens übrig geblieben sein.
+	if _, err := m.credentials(); errors.Is(err, creds.ErrNoCredentials) {
+		if err := m.store.DeleteAll(); err != nil {
+			log.Printf("Tokens konnten nach logout nicht entfernt werden: %v", err)
+		}
+		return api.Tokens{}, err
+	}
+	m.tokens = t
+	return t, nil
 }
 
 // backoff verhindert für loginBackoff weitere Logins; bis dahin kommt err zurück.
@@ -239,5 +259,5 @@ func (m *Manager) login(ctx context.Context, c creds.Credentials) (api.Tokens, e
 	}
 	m.retryAt, m.retryErr = time.Time{}, nil
 	m.loginFF = t.FF
-	return m.adopt(t), nil
+	return m.adopt(c, t)
 }
