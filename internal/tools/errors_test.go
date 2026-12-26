@@ -178,3 +178,19 @@ func TestMonthsBetweenBorders(t *testing.T) {
 		}
 	}
 }
+
+// Nur `to` gesetzt: Der Zeitraum endet dort und umfasst die 12 Monate davor.
+func TestCashflowDefaultFromRelativeToTo(t *testing.T) {
+	e := cashEnv(t, serve(cashPage(1, 1, cashTx(1, "2024-06-10", 100, false, ""))))
+	res, out := e.call(t, "get_cashflow", map[string]any{"to": "2024-06-30"})
+	if res.IsError {
+		t.Fatal(errText(res))
+	}
+	p := periodsOf(t, out)
+	if len(p) != 12 || p[0]["month"] != "2023-07" || p[11]["month"] != "2024-06" {
+		t.Fatalf("Zeitraum falsch: %v", p)
+	}
+	if out["total_income"] != 100.0 {
+		t.Fatalf("total_income = %v", out["total_income"])
+	}
+}

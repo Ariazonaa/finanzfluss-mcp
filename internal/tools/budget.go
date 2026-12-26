@@ -13,7 +13,7 @@ import (
 )
 
 type cashflowIn struct {
-	From       string `json:"from,omitempty" jsonschema:"Startdatum JJJJ-MM-TT (Standard: Monatserster vor 11 Monaten)"`
+	From       string `json:"from,omitempty" jsonschema:"Startdatum JJJJ-MM-TT (Standard: Monatserster 11 Monate vor to)"`
 	To         string `json:"to,omitempty" jsonschema:"Enddatum JJJJ-MM-TT (Standard: Monatsletzter des aktuellen Monats)"`
 	AccountIDs []int  `json:"account_ids,omitempty" jsonschema:"Konto-IDs (Standard: alle sichtbaren Konten)"`
 }
@@ -242,18 +242,19 @@ func (d *deps) registerBudget(s *mcp.Server) {
 			"(ausgewiesen als transfers_excluded), und „Sparen & Anlegen“ steht getrennt als invested. Umbuchungen werden zusätzlich " +
 			"per Paarabgleich erkannt (gleicher Betrag auf zwei eigenen Konten innerhalb von 3 Tagen); zwei fremde Buchungen mit " +
 			"zufällig gleichem Betrag können dabei fälschlich herausfallen. Bei Filter auf einzelne Konten zählen Umbuchungen " +
-			"nach außen als echte Zu-/Abflüsse. Liest nur, ändert nichts.",
+			"nach außen als echte Zu-/Abflüsse, außer Finanzfluss hat sie selbst als Umbuchung markiert. Liest nur, ändert nichts.",
 		Annotations: readOnly(),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in cashflowIn) (*mcp.CallToolResult, cashflowOut, error) {
 		out := cashflowOut{Periods: []periodOut{}}
 		now := d.today()
-		defFrom := time.Date(now.Year(), now.Month()-11, 1, 0, 0, 0, 0, time.Local).Format(dateLayout)
 		defTo := time.Date(now.Year(), now.Month()+1, 0, 0, 0, 0, 0, time.Local).Format(dateLayout)
-		from, err := date(in.From, defFrom)
+		to, err := date(in.To, defTo)
 		if err != nil {
 			return nil, out, err
 		}
-		to, err := date(in.To, defTo)
+		toT, _ := time.Parse(dateLayout, to)
+		defFrom := time.Date(toT.Year(), toT.Month()-11, 1, 0, 0, 0, 0, time.UTC).Format(dateLayout)
+		from, err := date(in.From, defFrom)
 		if err != nil {
 			return nil, out, err
 		}
